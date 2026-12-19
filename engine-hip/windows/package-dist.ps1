@@ -17,6 +17,10 @@ $files   = Join-Path $PSScriptRoot 'dist-files'
 $dist    = Join-Path $root 'dist'
 $stage   = Join-Path $dist 'qwen4-engine'
 $zip     = Join-Path $dist ("qwen4-engine-win-x64-{0:yyyyMMdd}.zip" -f (Get-Date))
+# Never replace an existing (possibly published) zip: a second package on the same day gets a letter suffix (b, c, ...)
+for ($c = [int][char]'b'; (Test-Path $zip) -and $c -le [int][char]'z'; $c++) {
+    $zip = Join-Path $dist ("qwen4-engine-win-x64-{0:yyyyMMdd}{1}.zip" -f (Get-Date), [char]$c)
+}
 $llama   = Join-Path $root 'llama.cpp'
 $withLlama = (-not $NoLlama) -and (Test-Path (Join-Path $llama 'llama-server.exe'))
 
@@ -72,6 +76,7 @@ foreach ($f in @(Get-ChildItem $files -File) + @(Get-Item $readme)) {
 }
 
 $engineCommit  = (git -C $engine log -1 --format='%h %s')
+$engineBranch  = (git -C $engine rev-parse --abbrev-ref HEAD)
 $engineDirty   = if (git -C $engine status --porcelain --untracked-files=no) { ' (+ uncommitted changes)' } else { '' }
 $projectCommit = (git -C $root log -1 --format='%h %s')
 # HIP SDK version the exe was built with: written by build-engine.ps1 next to the exe (survives copying build-win
@@ -93,7 +98,7 @@ if (-not $drv) {   # eGPU unplugged: Win32_VideoController lists only present ad
 }
 $version = @"
 Qwen4 Engine for Windows - build $(Get-Date -Format 'yyyy-MM-dd HH:mm')
-engine (rdna3-qwen4-opt, branch windows-port): $engineCommit$engineDirty
+engine (rdna3-qwen4-opt, branch $engineBranch): $engineCommit$engineDirty
 project:                                       $projectCommit
 built with AMD HIP SDK $hip, gfx1100; tested with AMD driver $drv
 qwen4_hip_server.exe  $((Get-Item $server).LastWriteTime.ToString('yyyy-MM-dd HH:mm'))  $((Get-FileHash $server -Algorithm SHA256).Hash)
