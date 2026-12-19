@@ -1,0 +1,3 @@
+round 1 : [qwen4_hip_server] WDDM: VRAM budget 22778 MiB, used 22043 MiB (headroom 735 MiB), system memory 11198 MiB (pinned 10994 MiB)
+round 2 : [qwen4_hip_server] WDDM: VRAM budget 22778 MiB, used 22043 MiB (headroom 735 MiB), system memory 11198 MiB (pinned 10994 MiB)
+round 3 : [qwen4_hip_server] WDDM: VRAM budget 22773 MiB, used 22043 MiB (headroom 730 MiB), system memory 11198 MiB (pinned 10994 MiB)

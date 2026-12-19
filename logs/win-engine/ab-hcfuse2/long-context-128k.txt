@@ -1,0 +1,6 @@
+﻿hcfuse-128k thinking : reasoning   166 chars | content 'p remain.
+- He buys twice as many as he has left: 2 Ã 9 = 18.
+- 9 + 18 = **27**' | expected 27 -> OK | 118 tok in 0,7 s
+hcfuse-128k haystack   8000: prompt   8027 tok @ 1.645,2 t/s | gen  271 tok @  177,3 t/s | wall    6,4 s | needle 303281 FOUND
+hcfuse-128k haystack  60000: prompt  60851 tok @ 1.568,7 t/s | gen  258 tok @  180,1 t/s | wall   40,2 s | needle 894560 FOUND
+hcfuse-128k haystack 122000: prompt 124730 tok @ 1.530,2 t/s | gen  256 tok @  183,8 t/s | wall   82,9 s | needle 585840 FOUND

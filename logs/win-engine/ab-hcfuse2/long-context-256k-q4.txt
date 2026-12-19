@@ -1,0 +1,3 @@
+﻿q4-256k thinking : reasoning   170 chars | content '27' | expected 27 -> OK | 69 tok in 0,4 s
+q4-256k haystack   8000: prompt   8027 tok @ 1.715,3 t/s | gen  248 tok @  178,8 t/s | wall    6,1 s | needle 303281 FOUND
+q4-256k haystack 250000: prompt 256508 tok @ 1.422,4 t/s | gen  253 tok @  168,1 t/s | wall  181,9 s | needle 894560 FOUND

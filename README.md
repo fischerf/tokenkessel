@@ -91,7 +91,9 @@ Values in tok/s, **code / prose**.
 
 **Desktop** (XTX in a PCIe slot, Ryzen 9 9950X3D, 32 GB DDR5-6000, monitor on the iGPU, driver 32.0.32029.2010,
 engine `20c0dba`, 128K, MTP 1): greedy **207–211 / 174–178**, thinking sampling **181–183 / 167–170**,
-load time 13–14 s. The tables below are the eGPU numbers.
+load time 13–14 s. With the fused hyper-connection mixer (engine `1232ade`, KV q8_0, A/B against the old kernels in
+the same binary, 6 runs each): greedy **211 / 181** (+5.2 / +1.7 %), thinking **190 / 174** (+3.9 / +1.7 %).
+The tables below are the eGPU numbers.
 
 ### Output speed (decode)
 
@@ -115,8 +117,10 @@ load time 13–14 s. The tables below are the eGPU numbers.
 | ~8K tokens | ~1,700 tok/s | **166 tok/s** | 80 tok/s |
 | ~60K tokens | ~1,600 tok/s | **167 tok/s** | 47 tok/s |
 | ~122K tokens (128K context) | ~1,550 tok/s | **157 tok/s** | – |
+| ~256K tokens (256K context, KV q4_0, desktop) | ~1,420 tok/s | **168 tok/s** | – |
 
-Output speed hardly drops as the context grows (sparse attention).
+Output speed hardly drops as the context grows (sparse attention). 256K fits on the 24 GB card only with KV cache
+q4_0 (all 40 MoE layers stay resident, ~530 MiB VRAM headroom); q8_0 at 256K needs ~840 MiB more and spills.
 Short prompts (< 100 tokens) show ~500–750 tok/s prompt rate because fixed costs dominate.
 Follow-up requests of an agent whose prompt continues the previous conversation only process the new part
 (measured: 72–320 ms instead of 2.8–3.7 s at ~5–7K context).

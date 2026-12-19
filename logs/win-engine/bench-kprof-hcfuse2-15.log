@@ -1,0 +1,242 @@
+﻿[engine] host embeddings (token_embd + PLE) loaded into RAM: 11.05 GiB in 2.9 s (3885 MB/s)
+[engine] PLE table pinned for GPU gather (10.73 GiB, 0.5 s)
+[Qwen4Engine] load time 11.8 s | weights H2D 19.10 GiB in 7.3 s (2672 MB/s)
+[Qwen4Engine] Loaded: ctx=65536 kv=Q8_0 mtp=ON ic_head=48K+1024 | resident_moe=40/40 cached_moe=0 (cache=0 slots = 0 MiB) | sysfs_vram=21248/24560 MiB
+
+=== Kernel profile: T=1 decode, 64 tokens (code prompt) ===
+
+[kprof] argmax T=1: 63 steps, 20.8 us/step GPU (eager), 1.0 events/step
+  tag                         calls/st    us/step   us/call      %
+  head.argmax                      1.0       20.8     20.81 100.0%
+  groups:  head 21 us (100%)
+
+[kprof] trunk T=1: 63 steps, 6341.1 us/step GPU (eager), 617.0 events/step
+  tag                         calls/st    us/step   us/call      %
+  moe.gate_up                     40.0      810.7     20.27  12.8%
+  gdn.qkvz_gemv                   30.0      754.0     25.13  11.9%
+  hcmix.fused_up                  79.0      553.4      7.00   8.7%
+  gdn.out_gemv                    30.0      540.6     18.02   8.5%
+  head.lm_head                     1.0      499.8    499.75   7.9%
+  moe.router                      40.0      454.7     11.37   7.2%
+  hcmix.fused_down                79.0      447.5      5.66   7.1%
+  moe.down                        40.0      412.8     10.32   6.5%
+  gdn.delta_step                  30.0      262.9      8.76   4.1%
+  qsa.q_gemv                      10.0      262.4     26.24   4.1%
+  shexp.gate_up                   40.0      257.8      6.45   4.1%
+  shexp.down_gemv                 40.0      179.6      4.49   2.8%
+  qsa.out_gemv                    10.0      148.6     14.86   2.3%
+  gdn.conv                        30.0      108.8      3.63   1.7%
+  qsa.attn                        10.0       86.4      8.64   1.4%
+  gdn.ba_gemv                     30.0       84.2      2.81   1.3%
+  qsa.idx_q_gemv                  10.0       80.9      8.09   1.3%
+  qsa.idx_k_gemv                  10.0       65.4      6.54   1.0%
+  qsa.qkv_prep                    10.0       60.5      6.05   1.0%
+  ple.key_gemv                     1.0       52.7     52.74   0.8%
+  qsa.k_gemv                      10.0       44.4      4.44   0.7%
+  qsa.indexer                     10.0       41.8      4.18   0.7%
+  qsa.v_gemv                      10.0       37.8      3.78   0.6%
+  ple.value_gemv                   1.0       18.3     18.33   0.3%
+  hcmix.norm                       2.0       14.7      7.33   0.2%
+  hcmix.up_gemv                    2.0       12.2      6.12   0.2%
+  ple.inject                       1.0       11.6     11.55   0.2%
+  hcmix.down_gemv                  2.0       11.2      5.58   0.2%
+  hc.post_combine                  3.0        8.3      2.78   0.1%
+  hcmix.pre_gated                  2.0        6.3      3.14   0.1%
+  copy.h2d_emb                     1.0        3.6      3.64   0.1%
+  hcmix.up_quant                   1.0        2.6      2.57   0.0%
+  copy.h_nextn                     1.0        2.4      2.44   0.0%
+  hc.init                          1.0        2.2      2.17   0.0%
+  groups:  copy 6 us (0%)  gdn 1750 us (28%)  hc 11 us (0%)  hcmix 1048 us (17%)  head 500 us (8%)  moe 1678 us (26%)  ple 83 us (1%)  qsa 828 us (13%)  shexp 437 us (7%)
+
+=== Kernel profile: MTP-1, 64 tokens (code prompt) ===
+
+[kprof] argmax T=1: 1 steps, 8.0 us/step GPU (eager), 1.0 events/step
+  tag                         calls/st    us/step   us/call      %
+  head.argmax                      1.0        8.0      8.03 100.0%
+  groups:  head 8 us (100%)
+
+[kprof] mtp_draft: 31 steps, 488.1 us/step GPU (eager), 40.0 events/step
+  tag                         calls/st    us/step   us/call      %
+  mtp.draft_head                   1.0      103.3    103.25  21.2%
+  moe.gate_up                      1.0       61.4     61.36  12.6%
+  hcmix.down_gemv                  3.0       50.1     16.69  10.3%
+  shexp.gate_up                    1.0       42.5     42.52   8.7%
+  mtp.eh_proj                      1.0       24.9     24.94   5.1%
+  qsa.q_gemv                       1.0       17.3     17.32   3.5%
+  hcmix.up_gemv                    3.0       15.3      5.10   3.1%
+  shexp.down_gemv                  1.0       14.7     14.73   3.0%
+  moe.down                         1.0       14.3     14.32   2.9%
+  moe.router                       1.0       13.8     13.84   2.8%
+  hcmix.norm                       2.0       13.6      6.80   2.8%
+  qsa.out_gemv                     1.0       13.1     13.14   2.7%
+  hcmix.pre_gated                  3.0        8.6      2.87   1.8%
+  qsa.idx_q_gemv                   1.0        8.2      8.19   1.7%
+  qsa.attn                         1.0        7.9      7.86   1.6%
+  hc.post_combine_norm             1.0        7.4      7.36   1.5%
+  hcmix.up_quant                   3.0        7.0      2.35   1.4%
+  qsa.idx_k_gemv                   1.0        6.7      6.69   1.4%
+  mtp.enorm                        1.0        6.1      6.12   1.3%
+  mtp.draft_extra                  1.0        6.0      6.01   1.2%
+  qsa.qkv_prep                     1.0        5.7      5.71   1.2%
+  mtp.get_rows                     1.0        5.5      5.47   1.1%
+  mtp.argmax                       1.0        5.0      5.04   1.0%
+  mtp.hnorm                        1.0        5.0      5.01   1.0%
+  shexp.gate_scale                 1.0        5.0      5.00   1.0%
+  qsa.indexer                      1.0        4.5      4.47   0.9%
+  qsa.v_gemv                       1.0        3.6      3.60   0.7%
+  qsa.k_gemv                       1.0        3.6      3.59   0.7%
+  mtp.concat                       1.0        3.2      3.18   0.7%
+  hc.post_combine                  1.0        2.7      2.71   0.6%
+  copy.mtp_h_out                   1.0        2.1      2.09   0.4%
+  groups:  copy 2 us (0%)  hc 10 us (2%)  hcmix 95 us (19%)  moe 90 us (18%)  mtp 159 us (33%)  qsa 71 us (14%)  shexp 62 us (13%)
+
+[kprof] mtp_update: 1 steps, 305.0 us/step GPU (eager), 31.0 events/step
+  tag                         calls/st    us/step   us/call      %
+  moe.gate_up                      1.0       61.1     61.10  20.0%
+  hcmix.down_gemv                  2.0       33.0     16.50  10.8%
+  shexp.gate_up                    1.0       27.8     27.81   9.1%
+  mtp.eh_proj                      1.0       24.4     24.35   8.0%
+  qsa.q_gemv                       1.0       16.6     16.57   5.4%
+  moe.router                       1.0       13.7     13.71   4.5%
+  qsa.out_gemv                     1.0       13.2     13.18   4.3%
+  moe.down                         1.0       13.1     13.10   4.3%
+  hcmix.up_gemv                    2.0       10.2      5.10   3.3%
+  qsa.idx_q_gemv                   1.0        7.9      7.93   2.6%
+  hc.post_combine_norm             1.0        7.1      7.11   2.3%
+  hcmix.norm                       1.0        6.7      6.72   2.2%
+  qsa.idx_k_gemv                   1.0        6.5      6.47   2.1%
+  qsa.attn                         1.0        6.2      6.19   2.0%
+  hcmix.pre_gated                  2.0        5.7      2.87   1.9%
+  mtp.enorm                        1.0        5.7      5.66   1.9%
+  mtp.get_rows                     1.0        5.5      5.49   1.8%
+  qsa.qkv_prep                     1.0        5.5      5.49   1.8%
+  mtp.hnorm                        1.0        5.5      5.46   1.8%
+  shexp.gate_scale                 1.0        5.0      4.98   1.6%
+  hcmix.up_quant                   2.0        4.7      2.36   1.5%
+  qsa.indexer                      1.0        3.8      3.83   1.3%
+  shexp.down_gemv                  1.0        3.8      3.77   1.2%
+  qsa.v_gemv                       1.0        3.6      3.55   1.2%
+  qsa.k_gemv                       1.0        3.5      3.52   1.2%
+  mtp.concat                       1.0        2.8      2.79   0.9%
+  hc.post_combine                  1.0        2.5      2.54   0.8%
+  groups:  hc 10 us (3%)  hcmix 60 us (20%)  moe 88 us (29%)  mtp 44 us (14%)  qsa 67 us (22%)  shexp 37 us (12%)
+
+[kprof] trunk T=1: 1 steps, 6295.8 us/step GPU (eager), 617.0 events/step
+  tag                         calls/st    us/step   us/call      %
+  moe.gate_up                     40.0      811.3     20.28  12.9%
+  gdn.qkvz_gemv                   30.0      731.5     24.38  11.6%
+  hcmix.fused_up                  79.0      560.6      7.10   8.9%
+  gdn.out_gemv                    30.0      537.2     17.91   8.5%
+  head.lm_head                     1.0      487.6    487.58   7.7%
+  hcmix.fused_down                79.0      477.2      6.04   7.6%
+  moe.router                      40.0      447.1     11.18   7.1%
+  moe.down                        40.0      411.1     10.28   6.5%
+  qsa.q_gemv                      10.0      261.1     26.11   4.1%
+  gdn.delta_step                  30.0      256.8      8.56   4.1%
+  shexp.gate_up                   40.0      244.8      6.12   3.9%
+  shexp.down_gemv                 40.0      169.6      4.24   2.7%
+  qsa.out_gemv                    10.0      150.2     15.02   2.4%
+  gdn.conv                        30.0      109.4      3.65   1.7%
+  gdn.ba_gemv                     30.0       81.1      2.70   1.3%
+  qsa.idx_k_gemv                  10.0       80.8      8.08   1.3%
+  qsa.idx_q_gemv                  10.0       78.8      7.88   1.3%
+  qsa.attn                        10.0       69.9      6.99   1.1%
+  qsa.qkv_prep                    10.0       60.8      6.08   1.0%
+  ple.key_gemv                     1.0       53.2     53.25   0.8%
+  qsa.k_gemv                      10.0       44.7      4.47   0.7%
+  qsa.indexer                     10.0       38.4      3.84   0.6%
+  qsa.v_gemv                      10.0       38.2      3.82   0.6%
+  ple.value_gemv                   1.0       19.6     19.58   0.3%
+  hcmix.norm                       2.0       14.4      7.22   0.2%
+  hcmix.up_gemv                    2.0       11.9      5.95   0.2%
+  ple.inject                       1.0       11.7     11.68   0.2%
+  hcmix.down_gemv                  2.0       11.2      5.62   0.2%
+  hc.post_combine                  3.0        8.2      2.72   0.1%
+  hcmix.pre_gated                  2.0        6.3      3.17   0.1%
+  copy.h2d_emb                     1.0        3.7      3.74   0.1%
+  hcmix.up_quant                   1.0        2.8      2.83   0.0%
+  copy.h_nextn                     1.0        2.2      2.23   0.0%
+  hc.init                          1.0        2.2      2.21   0.0%
+  groups:  copy 6 us (0%)  gdn 1716 us (27%)  hc 10 us (0%)  hcmix 1085 us (17%)  head 488 us (8%)  moe 1670 us (27%)  ple 85 us (1%)  qsa 823 us (13%)  shexp 414 us (7%)
+
+[kprof] trunk T=2: 31 steps, 7807.1 us/step GPU (eager), 617.0 events/step
+  tag                         calls/st    us/step   us/call      %
+  moe.gate_up                     40.0     1253.3     31.33  16.1%
+  gdn.qkvz_gemv                   30.0      776.8     25.89   9.9%
+  gdn.out_gemv                    30.0      703.7     23.46   9.0%
+  moe.down                        40.0      661.6     16.54   8.5%
+  hcmix.fused_up                  79.0      658.6      8.34   8.4%
+  hcmix.fused_down                79.0      556.5      7.04   7.1%
+  moe.router                      40.0      520.2     13.01   6.7%
+  head.lm_head                     1.0      506.0    506.04   6.5%
+  gdn.delta_step                  30.0      340.0     11.33   4.4%
+  qsa.q_gemv                      10.0      301.8     30.18   3.9%
+  shexp.gate_up                   40.0      287.3      7.18   3.7%
+  qsa.out_gemv                    10.0      221.7     22.17   2.8%
+  shexp.down_gemv                 40.0      195.8      4.90   2.5%
+  gdn.conv                        30.0      120.2      4.01   1.5%
+  qsa.attn                        10.0       89.5      8.95   1.1%
+  gdn.ba_gemv                     30.0       88.7      2.96   1.1%
+  qsa.idx_q_gemv                  10.0       85.1      8.51   1.1%
+  qsa.idx_k_gemv                  10.0       69.3      6.93   0.9%
+  qsa.qkv_prep                    10.0       61.3      6.13   0.8%
+  ple.key_gemv                     1.0       57.0     56.99   0.7%
+  qsa.k_gemv                      10.0       50.4      5.04   0.6%
+  qsa.indexer                     10.0       47.4      4.74   0.6%
+  qsa.v_gemv                      10.0       41.3      4.13   0.5%
+  ple.value_gemv                   1.0       21.8     21.84   0.3%
+  hcmix.up_gemv                    2.0       15.0      7.52   0.2%
+  hcmix.norm                       2.0       14.7      7.37   0.2%
+  hcmix.down_gemv                  2.0       12.0      5.99   0.2%
+  ple.inject                       1.0       11.8     11.82   0.2%
+  copy.h2d_emb                     1.0       10.3     10.31   0.1%
+  hc.init                          1.0        8.3      8.34   0.1%
+  hc.post_combine                  3.0        8.3      2.78   0.1%
+  hcmix.pre_gated                  2.0        6.2      3.12   0.1%
+  hcmix.up_quant                   1.0        2.5      2.54   0.0%
+  copy.h_nextn                     1.0        2.4      2.42   0.0%
+  groups:  copy 13 us (0%)  gdn 2029 us (26%)  hc 17 us (0%)  hcmix 1266 us (16%)  head 506 us (6%)  moe 2435 us (31%)  ple 91 us (1%)  qsa 968 us (12%)  shexp 483 us (6%)
+
+[kprof] verify_argmax T=2: 31 steps, 36.4 us/step GPU (eager), 1.0 events/step
+  tag                         calls/st    us/step   us/call      %
+  head.argmax                      1.0       36.4     36.38 100.0%
+  groups:  head 36 us (100%)
+
+=== Kernel profile: prefill 2048 tokens ===
+
+[kprof] trunk T=512: 4 steps, 249541.3 us/step GPU (eager), 839.5 events/step
+  tag                         calls/st    us/step   us/call      %
+  moe.prefill_grouped             40.0   110098.7   2752.47  44.1%
+  gdn.delta_step                  30.0    38359.0   1278.63  15.4%
+  qsa.attn                        10.0    22115.7   2211.57   8.9%
+  gdn.qkvz_gemv                   30.0    18415.2    613.84   7.4%
+  hcmix.down_gemv                 80.2    12478.6    155.50   5.0%
+  gdn.out_gemv                    30.0     6507.8    216.93   2.6%
+  moe.router                      40.0     6079.7    151.99   2.4%
+  hcmix.up_gemv                   80.2     4875.1     60.75   2.0%
+  hc.post_combine_norm            78.0     4699.6     60.25   1.9%
+  shexp.gate_up                   40.0     4404.4    110.11   1.8%
+  gdn.conv                        30.0     4038.9    134.63   1.6%
+  qsa.q_gemv                      10.0     3667.0    366.70   1.5%
+  qsa.indexer                     80.0     2471.6     30.89   1.0%
+  qsa.out_gemv                    10.0     2084.4    208.44   0.8%
+  hcmix.pre_gated                 80.2     1752.0     21.83   0.7%
+  gdn.ba_gemv                     30.0     1371.3     45.71   0.5%
+  shexp.down_gemv                 40.0     1207.7     30.19   0.5%
+  copy.h2d_emb                     1.0      809.2    809.19   0.3%
+  ple.key_gemv                     1.0      732.1    732.12   0.3%
+  qsa.idx_q_gemv                  10.0      503.0     50.30   0.2%
+  qsa.k_gemv                      10.0      478.9     47.89   0.2%
+  qsa.idx_k_gemv                  10.0      477.4     47.74   0.2%
+  qsa.v_gemv                      10.0      461.8     46.18   0.2%
+  shexp.gate_scale                40.0      452.7     11.32   0.2%
+  qsa.qkv_prep                    10.0      320.3     32.03   0.1%
+  ple.inject                       1.0      208.3    208.29   0.1%
+  head.lm_head                     0.2      127.9    511.48   0.1%
+  ple.value_gemv                   1.0      122.9    122.93   0.0%
+  hcmix.norm                       2.2       87.7     38.99   0.0%
+  hc.post_combine                  2.0       70.3     35.16   0.0%
+  hc.init                          1.0       41.4     41.38   0.0%
+  copy.h_nextn                     1.0       19.9     19.93   0.0%
+  hcmix.up_quant                   0.2        0.7      2.96   0.0%
+  groups:  copy 829 us (0%)  gdn 68692 us (28%)  hc 4811 us (2%)  hcmix 19194 us (8%)  head 128 us (0%)  moe 116178 us (47%)  ple 1063 us (0%)  qsa 32580 us (13%)  shexp 6065 us (2%)
