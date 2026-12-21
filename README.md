@@ -55,8 +55,8 @@ Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf   11,520,258,240 bytes   (both in th
   ```
   (older versions of the CLI: `huggingface-cli download` with the same arguments)
 
-Not needed: `mmproj-*.gguf` (vision, not supported) and the separate `MTP/` files (the engine uses the MTP head
-inside shard 1). unsloth re-published shard 1 with an updated MTP head in December 2026; both the original and
+Optional: `mmproj-F16.gguf` (0.9 GB) from the same repository for [image input](#image-input-vision) – put it into
+the model folder. Not needed: the separate `MTP/` files (the engine uses the MTP head inside shard 1). unsloth re-published shard 1 with an updated MTP head in December 2026; both the original and
 the updated shard 1 work. Put the model on a fast SSD/NVMe drive: about 11 GB of it is read into RAM at every start.
 
 You only select the **folder** (e.g. the downloaded `Qwen4-35B-A3B-GGUF`): the tray finds part 1 of the model in it
@@ -151,7 +151,7 @@ Follow-up requests of an agent whose prompt continues the previous conversation 
 | `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` | Microsoft Visual C++ runtime (app-local) |
 | `VERSION.txt` | build information (commits, SHA256) |
 | `THIRD-PARTY-NOTICES.txt` | licence notices |
-| `llama.cpp\` | llama.cpp release (Vulkan build) for other GGUF models, see [Other models with llama.cpp](#other-models-with-llamacpp) |
+| `llama.cpp\` | llama.cpp release (Vulkan build) for other GGUF models, see [Other models with llama.cpp](#other-models-with-llamacpp); the engine also takes its image encoder from it, see [Image input](#image-input-vision) |
 
 ## First start
 
@@ -227,6 +227,7 @@ the app asks whether to restart the server.
 | MTP | 0 = off, 1 = recommended, 2/3 = more draft tokens |
 | KV cache, draft vocabulary, VRAM margin | `q4_0` / 49152 / 1024 MiB |
 | Reasoning | thinking on by default; keep reasoning of earlier turns (better KV reuse) |
+| Image input (vision) | per backend: GPU (VRAM; the CPU if the VRAM is full – default), CPU (RAM, no VRAM) or off; needs a `mmproj-*.gguf` next to the model, see [Image input](#image-input-vision) |
 | Default sampling | only used when the client sends none (empty = server default) |
 | Extra arguments | further server arguments (`qwen4_hip_server.exe --help` / `llama-server.exe --help`, e.g. a draft model) |
 | Tray & display | load server on startup, start with Windows, mini widget + opacity, language (automatic/German/English), theme (automatic/dark/light), unload an Ollama model before starting |
@@ -246,11 +247,13 @@ the tray can start `llama-server` from llama.cpp instead, with the same port, AP
    Draft models (files with `dflash`/`draft` in the name) are skipped when the tray picks the model from a folder.
 
 The tray starts `llama-server -m <model> -c <context> -ngl 999 -fa on -ctk/-ctv <KV format> -np 1 --jinja --metrics`
-(+ `--reasoning-budget 0` when thinking is off, + sampling defaults, + extra arguments, e.g. `-md <draft model>` for
-speculative decoding or `--mmproj <file>` for images). Example Muse Glimmer 1.5 30B (unsloth `UD-Q4_K_XL` + DFlash
-drafter): extra arguments `-md "<folder>\dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf" --spec-type draft-dflash2`.
-Output/prompt speed and draft acceptance per request come from llama-server's timing lines; MTP, draft vocabulary,
-VRAM margin, KV-reuse statistics, the VRAM spill warning and the self-test exist only for the engine.
+(+ `--reasoning-budget 0` when thinking is off, + sampling defaults, + `--mmproj <file>` for [images](#image-input-vision)
+when a `mmproj-*.gguf` lies next to the model, + extra arguments, e.g. `-md <draft model>` for speculative decoding).
+Example Muse Glimmer 1.5 30B (unsloth `UD-Q4_K_XL` + DFlash drafter): extra arguments
+`-md "<folder>\dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf" --spec-type draft-dflash2`.
+Output/prompt speed and draft acceptance per request come from llama-server's timing lines; the VRAM spill warning
+works for both backends (for llama-server the tray reads its WDDM budget/usage from outside); MTP, draft vocabulary,
+VRAM margin, KV-reuse statistics and the self-test exist only for the engine.
 
 GPU: Vulkan sees every GPU, the Ryzen iGPU included, and would spread the model over all of them. The tray therefore
 lists the Vulkan devices (`llama-server --list-devices`) and passes `--device VulkanN` (+ `-devd VulkanN` with a draft
@@ -295,11 +298,38 @@ Small samples (95 % intervals: LiveCodeBench 47–82 % vs 64–93 %), so read th
 model (2.5–3× faster output, 2× faster prompt processing, KV reuse); Glimmer is the stronger model for hard
 algorithmic code and worth the wait there; on knowledge questions both are equal.
 
+### Image input (vision)
+
+Both backends can read images (OCR, screenshots, diagrams, photos) when the model's vision projector
+(`mmproj-*.gguf`) lies next to the model – in the model's folder, or one or two folders above it if that folder is
+named like the model (unsloth layout). Settings → **Image input**, per backend:
+
+- **GPU (VRAM)** (default): fastest, but the encoder needs VRAM. It only gets what is left after the model has loaded:
+  if the VRAM is full, it runs on the CPU instead, so it never slows down text generation. Engine: decided at start
+  from the WDDM budget (the server log says why); llama.cpp: if the VRAM overflows in the first minute after loading,
+  the tray restarts llama-server once with the encoder on the CPU (remembered until the settings change).
+- **CPU (RAM)**: no VRAM; slower per image, text generation is unaffected.
+- **Off**.
+
+| Model (backend) | projector | per image (~800×500 px) on the CPU / GPU | VRAM on the GPU |
+|---|---|---|---|
+| Qwen4-35B-A3B (engine) | `mmproj-F16.gguf` from unsloth/Qwen4-35B-A3B-GGUF | ~1.0–1.4 s / ~0.2 s (first image ~1.2 s) | ~1.0 GB |
+| Muse Glimmer 1.5 30B (llama.cpp) | `mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf` from unsloth/Muse-Glimmer-1.5-30B-GGUF | ~9 s / ~3 s | ~1.8 GB |
+
+The engine uses llama.cpp's vision encoder (`mtmd.dll` etc. from the `llama.cpp\` folder of the package; Vulkan on the
+GPU) and feeds the image embeddings with Qwen's 2-D position encoding (M-RoPE) into its own kernels. Images are cached
+by content: a follow-up question about the same image reuses the KV cache and does not encode it again. At 128K
+context with KV cache q8_0 the engine leaves too little VRAM for the encoder (it then runs on the CPU); with q4_0 it
+fits. Images are scaled to at most 1024 tokens (~1 megapixel; `--image-max-tokens`). API: OpenAI content parts
+`{"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}` (also `input_image` and Anthropic-style
+`image` with `source.data`); only base64 data URLs, no http/file URLs. Without a projector, image requests get
+HTTP 400. Server flags: `--mmproj <file>`, `--vision-device cpu|gpu`, `--vision-lib <llama.cpp folder>`.
+
 ## API
 
 - Base URL: `http://127.0.0.1:8085/v1`, model id `qwen4-35b-a3b`, any/empty API key.
-- OpenAI-compatible: `/v1/chat/completions` (including streaming, tool calls, thinking as `reasoning_content`),
-  `/v1/completions`, `/v1/models`.
+- OpenAI-compatible: `/v1/chat/completions` (including streaming, tool calls, thinking as `reasoning_content`,
+  images as base64 `image_url` parts – see [Image input](#image-input-vision)), `/v1/completions`, `/v1/models`.
 - llama.cpp-compatible: `/health`, `/props`, `/metrics` (Prometheus), `/tokenize`, `/detokenize`, `/completion`.
 - Thinking on/off per request: `"chat_template_kwargs": {"enable_thinking": true|false}`.
 - Recommended sampling (model card): without thinking `temperature 0.7, top_p 0.8, top_k 20, presence_penalty 1.5`;
@@ -320,8 +350,9 @@ curl http://127.0.0.1:8085/v1/chat/completions -H "Content-Type: application/jso
 start-server-console.cmd [MTP] [port]      e.g.  start-server-console.cmd 1 8085
 ```
 
-Uses the model folder and GPU from `run\settings.ini` (if present), else `models\` next to the script and the
-AMD GPU with the most memory. Closing the window stops the server.
+Uses the model folder, GPU and image-input setting from `run\settings.ini` (if present), else `models\` next to the
+script, the AMD GPU with the most memory and image input on the GPU (if a `mmproj-*.gguf` is found). Closing the
+window stops the server.
 
 ## Notes
 
@@ -398,7 +429,10 @@ The package can be built on a host without Visual Studio and HIP SDK: the VC++ r
 $env:QWEN4_MODEL = '<model folder>\Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
 src\rdna3-qwen4-opt\engine\build-win\test_kernels.exe      # kernels against a CPU reference
 src\rdna3-qwen4-opt\engine\build-win\test_parity.exe       # MTP output identical to T=1
-# also: test_tokenizer, test_gguf_vram, test_attn_gdn
+# also: test_tokenizer, test_gguf_vram, test_attn_gdn (incl. the M-RoPE table for images)
+
+# Vision encoder without the engine (CPU, or --gpu = Vulkan): grid, timings, embedding check
+src\rdna3-qwen4-opt\engine\build-win\test_vision.exe --mmproj <model folder>\mmproj-F16.gguf -m <shard 1> --vision-lib llama.cpp [--gpu] image.png
 ```
 
 Before GPU tests, make sure the card is free (no other server, no other GPU programs).

@@ -36,9 +36,11 @@ Microsoft Visual C++ Runtime (msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll
 
 The HIP runtime (amdhip64_7.dll) is NOT included for qwen4_hip_server.exe; it is part of the AMD graphics driver.
 
-llama.cpp\ (optional backend of the tray, only in packages built with it)
+llama.cpp\ (optional backend of the tray and image encoder of qwen4_hip_server; only in packages built with it)
   An unchanged binary release of llama.cpp (https://github.com/ggml-org/llama.cpp, win-vulkan build).
   llama.cpp / ggml: Copyright (c) 2023-2026 The ggml authors, MIT License (full text: llama.cpp\LICENSE-llama.cpp),
   including the third-party components compiled into the release under their own open-source licenses, and the
   LLVM OpenMP runtime (libomp.dll, Apache License 2.0 with LLVM Exceptions, llama.cpp\LICENSE-LLVM-OpenMP).
   The Vulkan runtime (vulkan-1.dll) is NOT included; it is part of the graphics driver.
+  qwen4_hip_server.exe loads its mtmd/llama/ggml libraries at runtime for image input and is compiled with
+  unchanged llama.cpp headers (llama.h, ggml*.h, gguf.h, mtmd*.h; same MIT License).

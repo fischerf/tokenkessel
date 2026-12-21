@@ -48,6 +48,30 @@ function Get-Qwen4DefaultModel([string]$Root) {
     catch { throw "$_  (pass -Model <folder or file> or set `$env:QWEN4_MODEL)" }
 }
 
+# Vision projector of a model (like the tray): mmproj-*.gguf in the model's folder or up to two folders above it; a
+# folder above only counts if its name (without "-GGUF") is part of the model file name, so that a projector of
+# another model in e.g. Downloads\ is never used. F16 first, then BF16, others, F32. $null = none.
+function Find-Qwen4Mmproj([string]$ModelFile) {
+    $stem = [IO.Path]::GetFileNameWithoutExtension($ModelFile).ToLowerInvariant()
+    $d = Split-Path $ModelFile -Parent
+    for ($up = 0; $up -le 2 -and $d; $up++) {
+        $ok = $true
+        if ($up -gt 0) {
+            $n = (Split-Path $d -Leaf).ToLowerInvariant()
+            if ($n.EndsWith('-gguf')) { $n = $n.Substring(0, $n.Length - 5) }
+            $ok = $n.Length -ge 4 -and $stem.Contains($n)
+        }
+        if ($ok) {
+            $f = Get-ChildItem $d -Filter 'mmproj*.gguf' -File -ErrorAction SilentlyContinue |
+                 Sort-Object { $l = $_.Name.ToLowerInvariant(); if ($l.Contains('-f16')) { 0 } elseif ($l.Contains('-bf16')) { 1 } elseif ($l.Contains('f32')) { 3 } else { 2 } }, Name |
+                 Select-Object -First 1
+            if ($f) { return $f.FullName }
+        }
+        $d = Split-Path $d -Parent
+    }
+    return $null
+}
+
 # Qwen4Tray.exe used as GPU-list helper in a source checkout: the packaged one, else the development build.
 function Get-Qwen4TrayExe([string]$Root) {
     @((Join-Path $Root 'dist\qwen4-engine\Qwen4Tray.exe'), (Join-Path $Root 'engine-hip\windows\tray\bin\Qwen4Tray.exe')) |

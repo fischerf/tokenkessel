@@ -2,8 +2,10 @@
 # Power throttling is disabled and the priority raised.
 # Model: -Model (folder or GGUF file), else Model= from run\settings.ini, else the folder models\ next to this script.
 # GPU:   -Gpu (auto or HIP device index), else Gpu= from run\settings.ini, else auto (AMD GPU with the most memory).
+# Image input: mmproj-*.gguf next to the model; Vision= from run\settings.ini: gpu (default; the CPU if the VRAM is
+#        full), cpu or off. Needs the llama.cpp\ folder next to this script.
 #   start-server-console.cmd [MTP] [Port]
-param([string]$Mtp = '1', [int]$Port = 8085, [int]$Ctx = 131072, [string]$Model = '', [string]$Gpu = '')
+param([string]$Mtp = '1', [int]$Port = 8085, [int]$Ctx = 131072, [string]$Model = '', [string]$Gpu = '', [string]$Vision = '')
 $ErrorActionPreference = 'Stop'
 $here   = $PSScriptRoot
 $server = Join-Path $here 'qwen4_hip_server.exe'
@@ -14,7 +16,10 @@ if (Test-Path $ini) {
     $lines = Get-Content $ini
     if (-not $Model) { $line = $lines | ? { $_ -like 'Model=*' } | Select-Object -First 1; if ($line) { $Model = $line.Substring(6).Trim() } }
     if (-not $Gpu)   { $line = $lines | ? { $_ -like 'Gpu=*' }   | Select-Object -First 1; if ($line) { $Gpu = $line.Substring(4).Trim() } }
+    if (-not $Vision) { $line = $lines | ? { $_ -like 'Vision=*' } | Select-Object -First 1; if ($line) { $Vision = $line.Substring(7).Trim() } }
 }
+$Vision = $Vision.ToLowerInvariant()
+if ($Vision -ne 'off' -and $Vision -ne 'cpu') { $Vision = 'gpu' }
 if (-not $Model) { $Model = Join-Path $here 'models' }
 $Model = Resolve-Qwen4Model $Model    # throws with a clear message if nothing is found
 if (-not (Test-Path "$env:WINDIR\System32\amdhip64_7.dll")) { throw 'amdhip64_7.dll missing (install the AMD driver with the HIP 7 runtime)' }
@@ -29,6 +34,12 @@ Write-Host "Model: $Model"
 $serverArgs = @('-m', "`"$Model`"", '--alias', 'qwen4-35b-a3b', '-c', "$Ctx", '--kv', 'q4_0', '--mtp', $Mtp,
                 '--draft-vocab', '49152', '--vram-margin', '1024', '--reasoning', 'on', '--reasoning-preserve',
                 '--host', '127.0.0.1', '--port', "$Port")
+$mmproj = if ($Vision -ne 'off') { Find-Qwen4Mmproj $Model } else { $null }
+$vlib = Join-Path $here 'llama.cpp'
+if ($mmproj -and (Test-Path (Join-Path $vlib 'mtmd.dll'))) {
+    $serverArgs += @('--mmproj', "`"$mmproj`"", '--vision-lib', "`"$vlib`"", '--vision-device', $Vision)
+    Write-Host "Image input: $mmproj ($Vision)"
+}
 $p = Start-Process -FilePath $server -ArgumentList $serverArgs -WorkingDirectory $here -PassThru
 
 Add-Type -Namespace Qwen4Console -Name Native -MemberDefinition @'

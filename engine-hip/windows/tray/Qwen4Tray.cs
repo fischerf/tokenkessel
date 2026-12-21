@@ -366,6 +366,42 @@ namespace Qwen4Tray
             string first = file.Substring(0, m.Index) + "-00001-of-" + m.Groups[2].Value + ".gguf";
             return File.Exists(first) ? first : file;
         }
+
+        // Vision projector of a model: mmproj-*.gguf in the model file's folder or up to two folders above it
+        // (unsloth layout: <repo>\mmproj-F16.gguf next to <repo>\UD-IQ4_XS\<model>.gguf). A folder above the model's
+        // own one only counts if its name (without "-GGUF") is part of the model file name, so that a stray projector
+        // of another model in e.g. Downloads\ is never used. F16 is preferred over BF16 and other types. null = none.
+        public static string FindMmproj(string modelFile)
+        {
+            try
+            {
+                string dir = Path.GetDirectoryName(modelFile);
+                string stem = Path.GetFileNameWithoutExtension(modelFile).ToLowerInvariant();
+                for (int up = 0; up <= 2 && !string.IsNullOrEmpty(dir); up++)
+                {
+                    if (up > 0)
+                    {
+                        string n = Path.GetFileName(dir).ToLowerInvariant();
+                        if (n.EndsWith("-gguf")) n = n.Substring(0, n.Length - 5);
+                        if (n.Length < 4 || !stem.Contains(n)) { dir = Path.GetDirectoryName(dir); continue; }
+                    }
+                    var c = new List<string>(Directory.GetFiles(dir, "mmproj*.gguf"));
+                    if (c.Count > 0)
+                    {
+                        Func<string, int> rank = f =>
+                        {
+                            string n = Path.GetFileName(f).ToLowerInvariant();
+                            return n.Contains("-f16") ? 0 : n.Contains("-bf16") ? 1 : n.Contains("f32") ? 3 : 2;
+                        };
+                        c.Sort((x, y) => rank(x) != rank(y) ? rank(x) - rank(y) : string.Compare(x, y, StringComparison.OrdinalIgnoreCase));
+                        return c[0];
+                    }
+                    dir = Path.GetDirectoryName(dir);
+                }
+            }
+            catch { }
+            return null;
+        }
     }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -398,7 +434,11 @@ namespace Qwen4Tray
         public string Root, RunDir, File, DefaultServerExe, ServerExe, Model, Host = "127.0.0.1", Alias = "qwen4-35b-a3b",
                       OllamaModel = "qwen4-35b-a3b:ud-iq4_xs", ExtraArgs = "", Kv = "q4_0", Theme = "auto", Language = "auto",
                       Temp = "", TopP = "", TopK = "", MinP = "", Presence = "", Gpu = "auto",
-                      Backend = "engine", DefaultLlamaExe, LlamaExe, LlamaModel, LlamaAlias = "local-model", LlamaArgs = "";
+                      Backend = "engine", DefaultLlamaExe, LlamaExe, LlamaModel, LlamaAlias = "local-model", LlamaArgs = "",
+                      Vision = "gpu", LlamaVision = "gpu";
+        // Runtime only (not saved): llama-server's image encoder was moved to the CPU because the VRAM was full (see
+        // TrayContext.CheckLlamaVisionFit).
+        public bool VisionForceCpu;
         public int Port = 8085, Mtp = 1, Ctx = 131072, DraftVocab = 49152, VramMargin = 1024, MiniOpacity = 92,
                    MiniX = int.MinValue, MiniY = int.MinValue;
         public bool AutoStartServer = true, Reasoning = true, ReasoningPreserve = true, ShowMini;
@@ -480,6 +520,8 @@ namespace Qwen4Tray
                         case "Reasoning": s.Reasoning = Bool(v); break;
                         case "ReasoningPreserve": s.ReasoningPreserve = Bool(v); break;
                         case "ShowMini": s.ShowMini = Bool(v); break;
+                        case "Vision": s.Vision = VisMode(v); break;
+                        case "LlamaVision": s.LlamaVision = VisMode(v); break;
                     }
                 }
             }
@@ -528,6 +570,10 @@ namespace Qwen4Tray
             sb.AppendLine("VramMargin=" + VramMargin);
             sb.AppendLine("Reasoning=" + (Reasoning ? "1" : "0"));
             sb.AppendLine("ReasoningPreserve=" + (ReasoningPreserve ? "1" : "0"));
+            sb.AppendLine("# Image input (mmproj-*.gguf next to the model), Vision = engine, LlamaVision = llama.cpp: gpu (VRAM, faster;");
+            sb.AppendLine("# falls back to the CPU when the VRAM is full), cpu (system RAM, no VRAM) or off");
+            sb.AppendLine("Vision=" + Vision);
+            sb.AppendLine("LlamaVision=" + LlamaVision);
             sb.AppendLine("# Default sampling when the client sends none (empty = server default)");
             sb.AppendLine("Temp=" + Temp);
             sb.AppendLine("TopP=" + TopP);
@@ -555,7 +601,7 @@ namespace Qwen4Tray
 
         // llama-server (llama.cpp release from 2025-09 or later: "-fa on" syntax): all layers on the GPU, one slot with the
         // whole context (like the engine), quantized KV cache (needs flash attention), Jinja chat template, /metrics for
-        // the tray. Reasoning off = --reasoning-budget 0. Draft model, vision projector etc. go into LlamaArgs.
+        // the tray. Reasoning off = --reasoning-budget 0. Vision projector: LlamaMmproj(); draft model etc. go into LlamaArgs.
         string BuildLlamaArgs()
         {
             var a = new StringBuilder();
@@ -570,8 +616,24 @@ namespace Qwen4Tray
             AppendOpt(a, "--top-k", TopK);
             AppendOpt(a, "--min-p", MinP);
             AppendOpt(a, "--presence-penalty", Presence);
+            string mmproj = LlamaMmproj();
+            if (mmproj != null)
+            {
+                a.Append(" --mmproj ").Append(Quote(mmproj));
+                if (!LlamaVisionOnGpu) a.Append(" --no-mmproj-offload");
+            }
             if (!string.IsNullOrWhiteSpace(LlamaArgs)) a.Append(' ').Append(LlamaArgs.Trim());
             return a.ToString();
+        }
+
+        // Vision projector for llama-server (null = none): LlamaVision=off or a projector option of its own in LlamaArgs
+        // (-mm/--mmproj/--no-mmproj...) -> none; otherwise mmproj-*.gguf next to LlamaModel. LlamaVision=cpu (or the
+        // automatic fallback) keeps it in system RAM (--no-mmproj-offload), gpu loads it into VRAM.
+        public string LlamaMmproj()
+        {
+            if (LlamaVision == "off" || System.Text.RegularExpressions.Regex.IsMatch(" " + (LlamaArgs ?? ""), @"\s(-mm|--mmproj|--no-mmproj)")) return null;
+            string model = ModelPath.Resolve(LlamaModel);
+            return model == null ? null : ModelPath.FindMmproj(model);
         }
 
         string BuildEngineArgs()
@@ -588,8 +650,57 @@ namespace Qwen4Tray
             AppendOpt(a, "--top-k", TopK);
             AppendOpt(a, "--min-p", MinP);
             AppendOpt(a, "--presence-penalty", Presence);
+            string mmproj = EngineMmproj();
+            bool ownMmproj = Vision != "off" && (ExtraArgs ?? "").IndexOf("--mmproj", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (mmproj != null || ownMmproj)
+            {
+                if (mmproj != null) a.Append(" --mmproj ").Append(Quote(mmproj));
+                string lib = VisionLibDir();
+                if (lib != null && (ExtraArgs ?? "").IndexOf("--vision-lib", StringComparison.OrdinalIgnoreCase) < 0) a.Append(" --vision-lib ").Append(Quote(lib));
+                if ((ExtraArgs ?? "").IndexOf("--vision-device", StringComparison.OrdinalIgnoreCase) < 0) a.Append(" --vision-device ").Append(Vision);
+            }
             if (!string.IsNullOrWhiteSpace(ExtraArgs)) a.Append(' ').Append(ExtraArgs.Trim());
             return a.ToString();
+        }
+
+        // gpu | cpu | off (old values: auto and a path = gpu)
+        public static string VisMode(string v)
+        {
+            v = (v ?? "").Trim().ToLowerInvariant();
+            return v == "off" || v == "cpu" ? v : "gpu";
+        }
+
+        // llama-server's image encoder in VRAM: LlamaVision=gpu and no automatic CPU fallback in this session.
+        public bool LlamaVisionOnGpu { get { return LlamaVision == "gpu" && !VisionForceCpu; } }
+
+        // Server signature without the runtime fallback (the fallback is remembered for exactly this configuration).
+        public string SignatureNoForce()
+        {
+            bool f = VisionForceCpu;
+            VisionForceCpu = false;
+            try { return ServerSignature(); } finally { VisionForceCpu = f; }
+        }
+
+        // Vision projector for the engine (null = text only): Vision=off or an explicit --mmproj in ExtraArgs -> none,
+        // otherwise mmproj-*.gguf next to the model. The engine decides about GPU/CPU itself (--vision-device).
+        public string EngineMmproj()
+        {
+            if (Vision == "off" || (ExtraArgs ?? "").IndexOf("--mmproj", StringComparison.OrdinalIgnoreCase) >= 0) return null;
+            string model = ModelPath.Resolve(Model);
+            return model == null ? null : ModelPath.FindMmproj(model);
+        }
+
+        // llama.cpp release folder with mtmd.dll for the engine's vision encoder: the bundled llama.cpp\, else LlamaExe's
+        // folder. null = the server's default (<server dir>\llama.cpp).
+        string VisionLibDir()
+        {
+            foreach (var exe in new[] { DefaultLlamaExe, LlamaExe })
+            {
+                if (string.IsNullOrEmpty(exe)) continue;
+                string d = Path.GetDirectoryName(exe);
+                if (!string.IsNullOrEmpty(d) && System.IO.File.Exists(Path.Combine(d, "mtmd.dll"))) return d;
+            }
+            return null;
         }
 
         public string ServerSignature() { return Backend + "|" + RunExe + "|gpu=" + Gpu + "|" + BuildArgs(); }
@@ -707,6 +818,72 @@ namespace Qwen4Tray
     sealed class GpuReading
     {
         public double ServerPct = double.NaN, OtherPct = double.NaN, ServerGb = double.NaN, OtherGb = double.NaN, TempC = double.NaN;
+        // Server's shared (system RAM) GPU memory on its adapter: grows by what WDDM moves out of a full VRAM.
+        public double ServerSharedGb = double.NaN;
+        // Server's WDDM budget / VRAM usage on its adapter (ProcVram): usage > budget = spill.
+        public double ServerBudgetMiB = double.NaN, ServerUsageMiB = double.NaN;
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // WDDM budget / usage of another process on one adapter (D3DKMTQueryVideoMemoryInfo with hProcess). Usage over
+    // budget = memory WDDM keeps in system RAM because the VRAM is full: the same numbers as the engine's /metrics
+    // (qwen4_vram_spill_mib), for llama-server, which reports none.
+    // ---------------------------------------------------------------------------------------------------------------
+    static class ProcVram
+    {
+        [StructLayout(LayoutKind.Sequential)] struct KLuid { public uint Low; public int High; }
+        [StructLayout(LayoutKind.Sequential)] struct AdapterInfo { public uint hAdapter; public KLuid Luid; public uint NumOfSources; public int bPrecisePresentRegionsPreferred; }
+        [StructLayout(LayoutKind.Sequential)] struct EnumAdapters2 { public uint NumAdapters; public IntPtr pAdapters; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct QueryVideoMemoryInfo
+        {
+            public IntPtr hProcess; public uint hAdapter; public int MemorySegmentGroup; // 0 = local (VRAM)
+            public ulong Budget, CurrentUsage, CurrentReservation, AvailableForReservation;
+            public uint PhysicalAdapterIndex;
+        }
+        [DllImport("gdi32.dll")] static extern int D3DKMTEnumAdapters2(ref EnumAdapters2 e);
+        [DllImport("gdi32.dll")] static extern int D3DKMTQueryVideoMemoryInfo(ref QueryVideoMemoryInfo q);
+        [DllImport("gdi32.dll")] static extern int D3DKMTCloseAdapter(ref uint h);
+        [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        const uint PROCESS_QUERY_INFORMATION = 0x0400, PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+        // luid in the perf-counter format "luid_0x<high>_0x<low>". false (NaN) if unknown.
+        public static bool Query(int pid, string luid, out double budgetMiB, out double usageMiB)
+        {
+            budgetMiB = usageMiB = double.NaN;
+            if (pid <= 0 || string.IsNullOrEmpty(luid)) return false;
+            IntPtr hp = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (hp == IntPtr.Zero) return false;
+            var e = new EnumAdapters2();
+            try
+            {
+                if (D3DKMTEnumAdapters2(ref e) != 0 || e.NumAdapters == 0) return false;
+                int isz = Marshal.SizeOf(typeof(AdapterInfo));
+                e.pAdapters = Marshal.AllocHGlobal(isz * (int)e.NumAdapters);
+                if (D3DKMTEnumAdapters2(ref e) != 0) return false;
+                bool ok = false;
+                for (int i = 0; i < e.NumAdapters; i++)
+                {
+                    var a = (AdapterInfo)Marshal.PtrToStructure(e.pAdapters + i * isz, typeof(AdapterInfo));
+                    string key = string.Format("luid_0x{0:x8}_0x{1:x8}", a.Luid.High, a.Luid.Low);
+                    if (!ok && string.Equals(key, luid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var q = new QueryVideoMemoryInfo { hProcess = hp, hAdapter = a.hAdapter, MemorySegmentGroup = 0 };
+                        if (D3DKMTQueryVideoMemoryInfo(ref q) == 0) { budgetMiB = q.Budget / 1048576.0; usageMiB = q.CurrentUsage / 1048576.0; ok = true; }
+                    }
+                    uint h = a.hAdapter;
+                    D3DKMTCloseAdapter(ref h);
+                }
+                return ok;
+            }
+            catch { return false; }
+            finally
+            {
+                if (e.pAdapters != IntPtr.Zero) Marshal.FreeHGlobal(e.pAdapters);
+                CloseHandle(hp);
+            }
+        }
     }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -922,6 +1099,18 @@ namespace Qwen4Tray
                         r.OtherGb = ob / GiB;
                         if (pid > 0) r.ServerGb = sb / GiB;
                     }
+                    var shared = pid > 0 ? memCat.ReadCategory()["Shared Usage"] : null;
+                    if (shared != null)
+                    {
+                        long sh = 0;
+                        foreach (InstanceData d in shared.Values)
+                        {
+                            string k = d.InstanceName;
+                            if (k.IndexOf(luid, StringComparison.OrdinalIgnoreCase) >= 0 && k.StartsWith(pidTag, StringComparison.OrdinalIgnoreCase)) sh += d.RawValue;
+                        }
+                        r.ServerSharedGb = sh / GiB;
+                    }
+                    if (pid > 0) ProcVram.Query(pid, luid, out r.ServerBudgetMiB, out r.ServerUsageMiB);
                 }
                 catch { }
                 return r;
@@ -1274,6 +1463,12 @@ namespace Qwen4Tray
             Log("==== " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " Start " +
                 (llama ? "(llama.cpp" : "(MTP " + Cfg.Mtp) + ", ctx " + Cfg.Ctx + ", Port " + Cfg.Port + ")");
             Log("[tray] model: " + model + (modelCount > 1 ? " (" + modelCount + " models in " + Cfg.RunModel + ", using the first)" : ""));
+            Cfg.VisionForceCpu = llama && visionFallbackSig != null && visionFallbackSig == Cfg.SignatureNoForce();
+            llamaVisionGpu = llama && Cfg.LlamaMmproj() != null && Cfg.LlamaVisionOnGpu;
+            visionFitHits = 0;
+            if (llama && Cfg.LlamaMmproj() != null)
+                Log("[tray] vision: " + Path.GetFileName(Cfg.LlamaMmproj()) + (Cfg.LlamaVisionOnGpu ? " on the GPU (moved to the CPU if the VRAM is full)"
+                    : Cfg.VisionForceCpu ? " on the CPU (the VRAM was full with it on the GPU at the last start)" : " on the CPU"));
             string args = Cfg.BuildArgs();
             VkDevice vkDev = null;
             if (vulkan)
@@ -1345,6 +1540,7 @@ namespace Qwen4Tray
                 LoadSeconds = 0;
                 Health = null; Metrics = null; healthFails = 0; baseReq = -1;
                 VramHint = null; VramSpillMiB = 0; spillHits = 0; spillWarned = false; nextHintAt = DateTime.MinValue;
+                llBudgetMiB = double.NaN; llUsageMiB = double.NaN;
                 SetState(ServerState.Starting, "");
             }
             catch (Exception ex) { Fail(L.T("Start fehlgeschlagen: ", "Start failed: ") + ex.Message); }
@@ -1488,8 +1684,46 @@ namespace Qwen4Tray
             });
         }
 
+        // llama-server with the image encoder in VRAM: if the VRAM is full in the first minute after loading (WDDM moved
+        // memory of the server into system RAM: its shared GPU memory grows, normally ~0.3 GB), restart it once with the
+        // encoder on the CPU. Remembered for this configuration until the tray restarts or the settings change.
+        public DateTime ReadyAt;
+        bool llamaVisionGpu;
+        int visionFitHits;
+        string visionFallbackSig;
+        public bool VisionFellBack { get { return activeLlama && Cfg.VisionForceCpu; } }
+
+        void CheckLlamaVisionFit(GpuReading r, int pid)
+        {
+            if (!activeLlama || !llamaVisionGpu || pid != Pid || State != ServerState.Ready) return;
+            if ((DateTime.Now - ReadyAt).TotalSeconds > 60 || double.IsNaN(r.ServerSharedGb) || double.IsNaN(r.ServerGb)) return;
+            double spill = r.ServerUsageMiB - r.ServerBudgetMiB;
+            bool over;
+            if (!double.IsNaN(spill)) over = spill >= SpillWarnMiB;
+            else
+            {
+                // no WDDM numbers: shared GPU memory far above llama-server's usual 0.3-0.5 GB on a nearly full adapter
+                bool full = VramTotalGb <= 0 || r.ServerGb + (double.IsNaN(r.OtherGb) ? 0 : r.OtherGb) >= VramTotalGb - 1.5;
+                over = full && r.ServerSharedGb >= 0.75;
+            }
+            if (!over) { visionFitHits = 0; return; }
+            if (++visionFitHits < 2) return;
+            llamaVisionGpu = false;
+            visionFallbackSig = Cfg.SignatureNoForce();
+            Log(string.Format(CultureInfo.InvariantCulture, "[tray] VRAM full with the image encoder on the GPU (server uses {0:N0} MiB, WDDM budget {1:N0} MiB," +
+                              " shared {2:N2} GB) -> restarting llama-server with the encoder on the CPU", r.ServerUsageMiB, r.ServerBudgetMiB, r.ServerSharedGb));
+            icon.ShowBalloonTip(5000, L.T("Bildeingabe auf die CPU verlegt", "Image input moved to the CPU"),
+                L.T("Der VRAM war mit dem Bild-Encoder auf der GPU voll. llama.cpp wird mit dem Encoder auf der CPU neu gestartet.",
+                    "The VRAM was full with the image encoder on the GPU. llama.cpp restarts with the encoder on the CPU."), ToolTipIcon.Info);
+            RestartServer();
+        }
+
+        double llBudgetMiB = double.NaN, llUsageMiB = double.NaN;
+
         void AddSample(GpuReading r, int pid)
         {
+            if (pid > 0 && pid == Pid) { llBudgetMiB = r.ServerBudgetMiB; llUsageMiB = r.ServerUsageMiB; }
+            CheckLlamaVisionFit(r, pid);
             var now = DateTime.Now;
             var s = new Sample { T = now, GpuSrv = r.ServerPct, GpuOther = r.OtherPct, VramSrv = r.ServerGb, VramOther = r.OtherGb, TempC = r.TempC };
             if (pid > 0 && pid == Pid)
@@ -1523,6 +1757,7 @@ namespace Qwen4Tray
                 if (State == ServerState.Starting)
                 {
                     LoadSeconds = (DateTime.Now - StartedAt).TotalSeconds;
+                    ReadyAt = DateTime.Now;
                     SetState(ServerState.Ready, "");
                     icon.ShowBalloonTip(3000, LlamaMode ? L.T("llama.cpp bereit", "llama.cpp ready") : L.T("Qwen4 Engine bereit", "Qwen4 Engine ready"),
                         "API: " + Cfg.ApiUrl + L.T("  (geladen in ", "  (loaded in ") + LoadSeconds.ToString("0") + " s)", ToolTipIcon.Info);
@@ -1546,7 +1781,15 @@ namespace Qwen4Tray
                 m["qwen4_requests_total"] = llReq;
                 m["qwen4_tokens_generated_total"] = llGen;
                 m["qwen4_prompt_tokens_total"] = llPrompt;
+                // VRAM spill from the outside (ProcVram), like the engine's own WDDM metrics
+                if (!double.IsNaN(llBudgetMiB) && !double.IsNaN(llUsageMiB))
+                {
+                    m["qwen4_vram_budget_mib"] = llBudgetMiB;
+                    m["qwen4_vram_local_mib"] = llUsageMiB;
+                    m["qwen4_vram_spill_mib"] = Math.Max(0, llUsageMiB - llBudgetMiB);
+                }
                 Metrics = m;
+                CheckVramSpill(null);
                 if (State != ServerState.Ready) SetState(ServerState.Ready, "");
                 UpdateTooltip();
                 return;
@@ -1706,6 +1949,9 @@ namespace Qwen4Tray
             if (otherGpus.Count > 0)
                 sb.Append(nl).Append(L.T("• oder diese Programme einer anderen GPU zuweisen: Einstellungen > System > Anzeige > Grafik > App > Optionen > Energiesparmodus (danach App neu starten)",
                                          "• or assign them to another GPU: Settings > System > Display > Graphics > app > Options > Power saving (then restart the app)"));
+            if (activeLlama && Cfg.LlamaMmproj() != null && Cfg.LlamaVisionOnGpu)
+                sb.Append(nl).Append(L.T("• oder in den Einstellungen die Bildeingabe auf die CPU legen (spart ~1,8 GB VRAM)",
+                                         "• or put the image input on the CPU in the settings (saves ~1.8 GB VRAM)"));
             sb.Append(nl).Append(Cfg.Kv == "q8_0"
                 ? L.T("• oder in den Einstellungen KV-Cache q4_0 bzw. einen kleineren Kontext wählen", "• or choose KV cache q4_0 or a smaller context in the settings")
                 : L.T("• oder in den Einstellungen einen kleineren Kontext wählen", "• or choose a smaller context in the settings"));
@@ -2894,7 +3140,8 @@ namespace Qwen4Tray
             new[] { "state", "Zustand", "State" }, new[] { "backend", "Backend", "Backend" }, new[] { "api", "API", "API" },
             new[] { "model", "Modell", "Model" },
             new[] { "exe", "Server-Programm", "Server program" }, new[] { "ctx", "Kontext / KV-Cache", "Context / KV cache" },
-            new[] { "mtp", "MTP", "MTP" }, new[] { "reasoning", "Reasoning", "Reasoning" }, new[] { "pid", "PID / Laufzeit", "PID / uptime" },
+            new[] { "mtp", "MTP", "MTP" }, new[] { "reasoning", "Reasoning", "Reasoning" }, new[] { "vision", "Bildeingabe", "Image input" },
+            new[] { "pid", "PID / Laufzeit", "PID / uptime" },
             new[] { "load", "Ladezeit", "Load time" }, new[] { "vram", "VRAM", "VRAM" }, new[] { "ram", "RAM (Server)", "RAM (server)" },
             new[] { "cpu", "CPU (Server)", "CPU (server)" }, new[] { "gpu", "GPU", "GPU" }, new[] { "req", "Anfragen", "Requests" },
             new[] { "gen", "Generierte Tokens", "Generated tokens" }, new[] { "prompt", "Prompt-Tokens", "Prompt tokens" },
@@ -3319,6 +3566,7 @@ namespace Qwen4Tray
                       c.Mtp + " draft token(s)" + (c.Mtp == 1 ? " (recommended)" : "") + ", draft vocabulary ") + c.DraftVocab.ToString("N0", cu));
             Set("reasoning", (c.Reasoning ? L.T("standardmäßig an", "on by default") : L.T("standardmäßig aus", "off by default")) +
                              (llama ? "" : c.ReasoningPreserve ? L.T(", frühere Turns behalten", ", earlier turns kept") : L.T(", nur aktueller Turn", ", current turn only")));
+            Set("vision", VisionText(c, llama, pid));
             Set("pid", pid > 0 ? pid + " / " + Ui.Dur(DateTime.Now - ctx.StartedAt) : "–");
             Set("load", ctx.LoadSeconds > 0 ? ctx.LoadSeconds.ToString("0") + " s" : (ctx.State == ServerState.Starting ? L.T("läuft…", "running…") : "–"));
             double used = ctx.Metric("qwen4_vram_used_mib"), free = ctx.Metric("qwen4_vram_free_mib");
@@ -3356,6 +3604,29 @@ namespace Qwen4Tray
             string mtpAvg = !double.IsNaN(avgAcc) && (llama || c.Mtp > 0) ? string.Format(cu, " · {0} {1:N0} %", accName, avgAcc * 100) : "";
             Set("avg", avgN == 0 ? "–" : string.Format(cu, L.T("{0:N1} tok/s Ausgabe{1} ({2} Anfragen)", "{0:N1} tok/s output{1} ({2} requests)"), avgDec, mtpAvg, avgN));
             Set("cmd", ctx.ActiveCmd ?? Settings.Quote(c.RunExe) + " " + c.BuildArgs());
+        }
+
+        // Image input: where the encoder runs (engine: /metrics qwen4_vision_device 0 off / 1 CPU / 2 GPU).
+        string VisionText(Settings c, bool llama, int pid)
+        {
+            string mode = llama ? c.LlamaVision : c.Vision;
+            if (mode == "off") return L.T("aus", "off");
+            string mm = llama ? c.LlamaMmproj() : c.EngineMmproj();
+            if (mm == null && !(!llama && (c.ExtraArgs ?? "").IndexOf("--mmproj", StringComparison.OrdinalIgnoreCase) >= 0))
+                return L.T("aus – kein mmproj-*.gguf neben dem Modell", "off – no mmproj-*.gguf next to the model");
+            string file = mm != null ? Path.GetFileName(mm) + " · " : "";
+            string gpu = L.T("GPU (VRAM)", "GPU (VRAM)"), cpu = L.T("CPU (RAM)", "CPU (RAM)");
+            string full = L.T(" – VRAM zu voll für die GPU", " – VRAM too full for the GPU");
+            if (llama)
+            {
+                if (pid <= 0) return file + (mode == "gpu" ? gpu : cpu);
+                return file + (ctx.VisionFellBack ? cpu + full : c.LlamaVisionOnGpu ? gpu : cpu);
+            }
+            double d = ctx.Metric("qwen4_vision_device");
+            if (pid <= 0 || double.IsNaN(d)) return file + (mode == "gpu" ? gpu : cpu);
+            if (d >= 2) return file + gpu;
+            if (d >= 1) return file + cpu + (mode == "gpu" ? full : "");
+            return L.T("aus – Projektor nicht geladen (Server-Log)", "off – projector not loaded (server log)");
         }
 
         // Prompt time a number of tokens would have cost, at the server's average prefill rate ("" if unknown).
@@ -3670,6 +3941,10 @@ namespace Qwen4Tray
         readonly NumericUpDown nuPort, nuDraft, nuMargin, nuOpacity;
         readonly ComboBox cbCtx, cbMtp, cbKv, cbTheme, cbLang, cbGpu, cbBackend;
         readonly CheckBox ckReason, ckPreserve, ckAutoload, ckWinStart, ckMini;
+        readonly ComboBox cbVision;
+        readonly Label lbVisionHint;
+        static readonly string[] VisionModes = { "gpu", "cpu", "off" };
+        readonly int[] perVision = new int[2];
         readonly Label lbErr, lbModelHint, lbGpuHint, lbExeHint, lbExtraHint;
         // Program, model, model ID and extra arguments of each backend: the text boxes show the selected backend's values,
         // the other backend's are kept here (index 0 = engine, 1 = llama.cpp).
@@ -3764,6 +4039,11 @@ namespace Qwen4Tray
             nuMargin = Nu(0, 8192, 128); Row(Lg, L.T("VRAM-Reserve (MiB)", "VRAM margin (MiB)"), nuMargin, null, null);
             ckReason = Ck(L.T("Denken (Reasoning) standardmäßig an", "Thinking (reasoning) on by default")); RowCk(Lg, ckReason);
             ckPreserve = Ck(L.T("Reasoning früherer Turns behalten (bessere KV-Wiederverwendung)", "Keep reasoning of earlier turns (better KV cache reuse)")); RowCk(Lg, ckPreserve);
+            cbVision = Cb(new[] { L.T("GPU (VRAM) – CPU, wenn der VRAM voll ist", "GPU (VRAM) – CPU if the VRAM is full"),
+                                  L.T("CPU (RAM) – kein VRAM", "CPU (RAM) – no VRAM"), L.T("aus", "off") }, false);
+            cbVision.Width = Ui.D(330);
+            lbVisionHint = Row(Lg, L.T("Bildeingabe (Vision)", "Image input (vision)"), cbVision, null, "–");
+            lbVisionHint.MaximumSize = new Size(Ui.D(330), 0);
             tbExtra = Tb(); lbExtraHint = Row(Lg, L.T("Zusätzliche Argumente", "Extra arguments"), tbExtra, null, "–");
             lbExtraHint.MaximumSize = new Size(Ui.D(330), 0);
 
@@ -3827,7 +4107,7 @@ namespace Qwen4Tray
             Fill(ctx.Cfg, ctx.IsAutostart());
             foreach (var tb in new[] { tbExe, tbModel, tbHost, tbAlias, tbExtra, tbTemp, tbTopP, tbTopK, tbMinP, tbPres }) tb.TextChanged += delegate { UpdatePreview(); };
             foreach (var nu in new[] { nuPort, nuDraft, nuMargin }) nu.ValueChanged += delegate { UpdatePreview(); };
-            foreach (var cb in new[] { cbCtx, cbMtp, cbKv, cbGpu }) { cb.TextChanged += delegate { UpdatePreview(); }; cb.SelectedIndexChanged += delegate { UpdatePreview(); }; }
+            foreach (var cb in new[] { cbCtx, cbMtp, cbKv, cbGpu, cbVision }) { cb.TextChanged += delegate { UpdatePreview(); }; cb.SelectedIndexChanged += delegate { UpdatePreview(); }; }
             foreach (var ck in new[] { ckReason, ckPreserve }) ck.CheckedChanged += delegate { UpdatePreview(); };
             cbBackend.SelectedIndexChanged += delegate { ShowBackend(cbBackend.SelectedIndex); };
             Shown += delegate
@@ -4029,11 +4309,20 @@ namespace Qwen4Tray
             if (b < 0) return;
             switching = true;
             if (shownBackend >= 0 && shownBackend != b)
+            {
                 perBackend[shownBackend] = new[] { tbExe.Text, tbModel.Text, tbAlias.Text, tbExtra.Text };
+                perVision[shownBackend] = Math.Max(0, cbVision.SelectedIndex);
+            }
             shownBackend = b;
             tbExe.Text = perBackend[b][0]; tbModel.Text = perBackend[b][1]; tbAlias.Text = perBackend[b][2]; tbExtra.Text = perBackend[b][3];
+            cbVision.SelectedIndex = perVision[b];
             switching = false;
             bool llama = b == 1;
+            lbVisionHint.Text = llama
+                ? L.T("mmproj-*.gguf neben dem Modell. GPU: schneller (Glimmer ~3 s statt ~9 s pro Bild), braucht ~1,8 GB VRAM; ist der VRAM nach dem Laden voll, startet der Tray llama.cpp mit dem Encoder auf der CPU neu",
+                      "mmproj-*.gguf next to the model. GPU: faster (Glimmer ~3 s instead of ~9 s per image), needs ~1.8 GB VRAM; if the VRAM is full after loading, the tray restarts llama.cpp with the encoder on the CPU")
+                : L.T("mmproj-*.gguf neben dem Modell. GPU: schneller, braucht ~1,2 GB VRAM und nur, was nach dem Laden der Engine frei ist (bei 128K + q8_0 reicht es nicht, dann die CPU, ~1 s pro Bild)",
+                      "mmproj-*.gguf next to the model. GPU: faster, needs ~1.2 GB VRAM and uses only what is free after the engine has loaded (not enough at 128K + q8_0, then the CPU, ~1 s per image)");
             foreach (Control c in new Control[] { cbMtp, nuDraft, nuMargin, ckPreserve }) c.Enabled = !llama;
             lbExeHint.Text = llama
                 ? L.T("llama-server.exe aus einem llama.cpp-Release (github.com/ggml-org/llama.cpp: win-hip-radeon oder win-vulkan, komplett entpacken). Neue Modelle wie Glimmer brauchen ein aktuelles Release.",
@@ -4067,6 +4356,8 @@ namespace Qwen4Tray
             nuDraft.Value = Clamp(nuDraft, s.DraftVocab);
             nuMargin.Value = Clamp(nuMargin, s.VramMargin);
             ckReason.Checked = s.Reasoning; ckPreserve.Checked = s.ReasoningPreserve;
+            perVision[0] = Math.Max(0, Array.IndexOf(VisionModes, Settings.VisMode(s.Vision)));
+            perVision[1] = Math.Max(0, Array.IndexOf(VisionModes, Settings.VisMode(s.LlamaVision)));
             tbTemp.Text = s.Temp; tbTopP.Text = s.TopP; tbTopK.Text = s.TopK; tbMinP.Text = s.MinP; tbPres.Text = s.Presence;
             ckAutoload.Checked = s.AutoStartServer; ckWinStart.Checked = winStart; ckMini.Checked = s.ShowMini;
             nuOpacity.Value = Clamp(nuOpacity, s.MiniOpacity);
@@ -4111,6 +4402,9 @@ namespace Qwen4Tray
             s.VramMargin = (int)nuMargin.Value;
             s.Reasoning = ckReason.Checked;
             s.ReasoningPreserve = ckPreserve.Checked;
+            perVision[llama ? 1 : 0] = Math.Max(0, cbVision.SelectedIndex);
+            s.Vision = VisionModes[perVision[0]];
+            s.LlamaVision = VisionModes[perVision[1]];
             string v, num = L.T(": Zahl ≥ 0 oder leer.", ": number ≥ 0 or empty."), intg = L.T(": ganze Zahl ≥ 0 oder leer.", ": integer ≥ 0 or empty.");
             if (Settings.TryNum(tbTemp.Text, false, out v)) s.Temp = v; else err = err ?? L.T("Temperatur", "Temperature") + num;
             if (Settings.TryNum(tbTopP.Text, false, out v)) s.TopP = v; else err = err ?? "top_p" + num;

@@ -1,6 +1,9 @@
 # Start the native qwen4_hip_server (bespoke HIP engine) on the RX 7900 XTX with power throttling disabled.
 #   powershell -ExecutionPolicy Bypass -File engine-hip\windows\start-engine-server.ps1 [-Mtp 2] [-Port 8086] [-Ctx 65536] [-ServerExe <server.exe>]
-#      [-Model <folder or GGUF file>] [-Gpu auto|<HIP index>]
+#      [-Model <folder or GGUF file>] [-Gpu auto|<HIP index>] [-Mmproj auto|<mmproj GGUF>] [-VisionDevice gpu|cpu]
+# -Mmproj: image input (vision encoder from llama.cpp mtmd in <repo>\llama.cpp); auto = mmproj-*.gguf next to the model
+# (Find-Qwen4Mmproj). -VisionDevice: cpu (default, no VRAM) or gpu (Vulkan; the server falls back to the CPU if the
+# VRAM left after loading the model is too small).
 # OpenAI-compatible API at http://127.0.0.1:<Port>/v1. Log: logs\win-engine\server-<Port>.log. Stop: Stop-Process -Name qwen4_hip_server
 # Default model: $env:QWEN4_MODEL, else the tray's model (dist\qwen4-engine\run\settings.ini), else models\.
 param(
@@ -11,7 +14,9 @@ param(
     [string]$Gpu = 'auto',
     [string]$ListenHost = '127.0.0.1',
     [string]$ExtraArgs = '',
-    [string]$ServerExe = ''
+    [string]$ServerExe = '',
+    [string]$Mmproj = '',
+    [ValidateSet('cpu', 'gpu')] [string]$VisionDevice = 'cpu'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -31,6 +36,14 @@ $log = Join-Path $logDir "server-$Port.log"
 $serverArgs = @('-m', "`"$Model`"", '--alias', 'qwen4-35b-a3b', '-c', "$Ctx", '--kv', 'q4_0', '--mtp', $Mtp,
                 '--draft-vocab', '49152', '--vram-margin', '1024', '--reasoning', 'on', '--reasoning-preserve',
                 '--host', $ListenHost, '--port', "$Port") + @($ExtraArgs -split '\s+' | ? { $_ })
+if ($Mmproj -eq 'auto') {
+    $Mmproj = Find-Qwen4Mmproj $Model
+    if (-not $Mmproj) { throw "No mmproj-*.gguf next to $Model" }
+}
+if ($Mmproj) {
+    $serverArgs += @('--mmproj', "`"$Mmproj`"", '--vision-lib', "`"$(Join-Path $root 'llama.cpp')`"", '--vision-device', $VisionDevice)
+    Write-Host "vision: $Mmproj ($VisionDevice)"
+}
 $p = Start-Process -FilePath $exe -ArgumentList $serverArgs -WindowStyle Hidden -PassThru `
                    -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 & (Join-Path $root 'bench\no_throttle.ps1') -ProcessId $p.Id | Write-Host
