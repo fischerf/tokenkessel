@@ -1,11 +1,18 @@
-# Qwen4 HIP Engine for Windows (RX 7900 XTX)
+# Tokenkessel - local LLM server for Windows (fast Qwen4 HIP engine + llama.cpp)
 
-Fast local server for **Qwen4-35B-A3B** (unsloth `UD-IQ4_XS`) on AMD RDNA3 (`gfx1100`),
-running natively on Windows with HIP, plus a tray app with a status dashboard.
-Based on [rdna3-qwen4-opt](https://github.com/Theblackcat98/rdna3-qwen4-opt) (bespoke C++20/HIP engine),
-with a Windows port and further optimisations. Unofficial community project, not affiliated with Qwen/Alibaba or AMD.
+Tray app with a status dashboard that runs a local, OpenAI-compatible LLM server with one of two backends:
 
-In short: **~150–195 tok/s output**, still ~157 tok/s at 124K context, roughly **twice as fast as
+- **Qwen4 Engine** (default): a bespoke HIP engine for **Qwen4-35B-A3B** (unsloth `UD-IQ4_XS`) on AMD RDNA3 (`gfx1100`,
+  RX 7900 XTX), running natively on Windows. Based on [rdna3-qwen4-opt](https://github.com/Theblackcat98/rdna3-qwen4-opt)
+  (C++20/HIP), with a Windows port and further optimisations.
+- **llama.cpp**: `llama-server` (Vulkan build included) for other GGUF models, see
+  [Other models with llama.cpp](#other-models-with-llamacpp).
+
+"Tokenkessel" is German for "token boiler". The project was called *qwen4-hip-engine* until December 2026, see
+[Updating from Qwen4Tray](#updating-from-qwen4tray). Unofficial community project, not affiliated with Qwen/Alibaba, AMD
+or llama.cpp.
+
+The Qwen4 Engine in short: **~150–195 tok/s output**, still ~157 tok/s at 124K context, roughly **twice as fast as
 llama.cpp/Ollama** on the same card, OpenAI-compatible API at `http://127.0.0.1:8085/v1`.
 
 > This file is the README of the project repository and is also put into the zip when the package is built.
@@ -17,6 +24,8 @@ llama.cpp/Ollama** on the same card, OpenAI-compatible API at `http://127.0.0.1:
 ---
 
 ## What does it run on?
+
+This section and the measurements below are about the Qwen4 Engine; the llama.cpp backend has [its own section](#other-models-with-llamacpp).
 
 ### Graphics card
 
@@ -143,7 +152,7 @@ Follow-up requests of an agent whose prompt continues the previous conversation 
 
 | File | |
 |---|---|
-| `Qwen4Tray.exe` | tray app (start/stop, status dashboard, mini widget, settings) – for normal use |
+| `Tokenkessel.exe` | tray app (start/stop, status dashboard, mini widget, settings) – for normal use |
 | `qwen4_hip_server.exe` | the server itself (OpenAI-compatible API) |
 | `start-server-console.cmd` / `.ps1` | start the server without the tray in a console window |
 | `benchmark.cmd` / `.ps1` | self-test & benchmark: checks system, GPU and answers, measures speed (see below) |
@@ -155,9 +164,9 @@ Follow-up requests of an agent whose prompt continues the previous conversation 
 
 ## First start
 
-1. Extract the folder to a permanent location (e.g. `C:\Tools\qwen4-engine`).
-2. Start `Qwen4Tray.exe`. The first start creates `run\settings.ini`.
-3. Tell the tray where the model is: either put both GGUF files into a `models\` folder next to `Qwen4Tray.exe`,
+1. Extract the folder to a permanent location (e.g. `C:\Tools\tokenkessel`).
+2. Start `Tokenkessel.exe`. The first start creates `run\settings.ini`.
+3. Tell the tray where the model is: either put both GGUF files into a `models\` folder next to `Tokenkessel.exe`,
    or open tray menu **"Settings…"**, choose the model **folder** under "Model folder" (the line below shows which
    file was found), "Save", then "Start server".
 4. GPU: "Automatic" (default) uses the supported (`gfx1100`) AMD GPU with the most memory – the XTX, also when a
@@ -168,6 +177,15 @@ Follow-up requests of an agent whose prompt continues the previous conversation 
 
 Nothing else needs to be installed: the AMD graphics driver brings the HIP runtime (`amdhip64_7.dll`), the Visual C++
 runtime is included, .NET Framework 4.8 is part of Windows. The HIP SDK is only needed to build the engine.
+
+### Updating from Qwen4Tray
+
+Packages up to `20261222b` were called `qwen4-engine-win-x64-...` and contained `Qwen4Tray.exe`. To update, exit the old
+tray, copy the **contents** of the new `tokenkessel\` folder over the old folder (keep `run\`: settings and log stay valid),
+start `Tokenkessel.exe`, then delete `Qwen4Tray.exe` and point your shortcuts to the new exe. An existing "Start with
+Windows" entry of that folder is taken over at the first start. With a new folder instead, switch "Start with Windows" on
+once in the new tray; this also removes the old entry. API URL, model ID, `qwen4_hip_server.exe` and the `qwen4_*` metrics
+are unchanged.
 
 ## Self-test & benchmark
 
@@ -190,7 +208,7 @@ card, a Thunderbolt eGPU, Windows power-saving, an older driver, or a smaller ca
 - **Language:** German or English – tray menu **"Sprache / Language"** or in the settings; "Automatic" follows the
   Windows display language.
 - **Icon colour:** grey = stopped, amber = loading, green = ready, blue = computing, red = error.
-- **Status window** (left click, or start `Qwen4Tray.exe` again; dark/light theme like Windows):
+- **Status window** (left click, or start `Tokenkessel.exe` again; dark/light theme like Windows):
   - Tiles: output and prompt speed of the last request, MTP acceptance (with average),
     live GPU utilisation of the server, VRAM usage.
   - **History** (5 min / 30 min / 2 h): GPU utilisation (server and other processes), output speed
@@ -217,7 +235,7 @@ the app asks whether to restart the server.
 
 | Setting | |
 |---|---|
-| Backend | Qwen4 Engine (this engine) or llama.cpp (see below); also in the tray menu "Backend" |
+| Backend | Qwen4 Engine or llama.cpp (see below); also in the tray menu "Backend" |
 | Server program | path ("…" button to browse); each backend has its own program, model folder, model ID and extra arguments |
 | Model folder | folder with the GGUF model ("…" button); part 1 is found automatically, a GGUF file path also works |
 | GPU | "Automatic" = supported (`gfx1100`) AMD GPU with the most memory, or a fixed HIP device (list with name, memory, architecture); the server is started with `HIP_VISIBLE_DEVICES`. llama.cpp: any GPU; with the Vulkan build the tray passes `--device VulkanN` for the chosen GPU |
@@ -239,7 +257,7 @@ All values are stored in `run\settings.ini` (edit by hand only while the tray is
 The engine runs only Qwen4-35B-A3B `UD-IQ4_XS`. For other GGUF models (e.g. new releases the engine doesn't know)
 the tray can start `llama-server` from llama.cpp instead, with the same port, API URL, dashboard and mini widget:
 
-1. The package already contains llama.cpp (Vulkan build, ~77 MB) in `llama.cpp\` next to `Qwen4Tray.exe`. Recent
+1. The package already contains llama.cpp (Vulkan build, ~77 MB) in `llama.cpp\` next to `Tokenkessel.exe`. Recent
    models need a recent release: download `llama-<build>-bin-win-vulkan-x64.zip` from
    `github.com/ggml-org/llama.cpp/releases` and unpack **all** files there (or anywhere and set the path in the settings).
 2. Tray menu **"Backend" → "llama.cpp"** (or in the settings), then set the llama.cpp model folder and model ID there.
@@ -377,7 +395,7 @@ This section only concerns the source repository, not the zip package.
 |---|---|
 | `src/rdna3-qwen4-opt/` | engine source as a **git submodule**: [fischerf/rdna3-qwen4-opt](https://github.com/fischerf/rdna3-qwen4-opt), branch `windows-port` = upstream [Theblackcat98/rdna3-qwen4-opt](https://github.com/Theblackcat98/rdna3-qwen4-opt) + the Windows port and optimisations |
 | `engine-hip/windows/` | `build-engine.ps1`, `start-qwen4-engine.ps1` (console server), `start-engine-server.ps1` + `run-bench.ps1` (measurements), `package-dist.ps1` + `dist-files/` (package, incl. the self-test `benchmark.ps1`) |
-| `engine-hip/windows/tray/` | tray app `Qwen4Tray.cs` (C# 7.3, .NET Framework 4.8, WinForms) + `build-tray.ps1` |
+| `engine-hip/windows/tray/` | tray app `Tokenkessel.cs` (C# 7.3, .NET Framework 4.8, WinForms) + `build-tray.ps1` |
 | `engine-hip/windows/sandbox/` | engine build in Windows Sandbox for hosts without the build tools (`build-engine-sandbox.ps1`) |
 | `engine-hip/microbench/` | HIP microbenchmarks (launch/sync latency, small H2D copies, kernel timing) |
 | `bench/` | benchmarks and helper scripts (see below) |
@@ -385,7 +403,7 @@ This section only concerns the source repository, not the zip package.
 | `run/`, `dist/`, `models/` | tray runtime files, built packages, optional model folder (not in git) |
 | `llama.cpp/` | unpacked llama.cpp release (Vulkan build) that `package-dist.ps1` puts into the package (not in git) |
 
-Clone with the engine: `git clone --recurse-submodules https://github.com/fischerf/qwen4-hip-engine.git` (or `git submodule update --init` afterwards).
+Clone with the engine: `git clone --recurse-submodules https://github.com/fischerf/tokenkessel.git` (or `git submodule update --init` afterwards).
 
 ### Build tools
 
@@ -408,17 +426,17 @@ Clone with the engine: `git clone --recurse-submodules https://github.com/fische
 # Engine (server, benchmark, tests) -> src\rdna3-qwen4-opt\engine\build-win\
 powershell -ExecutionPolicy Bypass -File engine-hip\windows\build-engine.ps1 [-Clean] [-Target qwen4_hip_server]
 
-# Tray app -> engine-hip\windows\tray\bin\Qwen4Tray.exe (close the tray first, otherwise the exe is locked)
+# Tray app -> engine-hip\windows\tray\bin\Tokenkessel.exe (close the tray first, otherwise the exe is locked)
 powershell -ExecutionPolicy Bypass -File engine-hip\windows\tray\build-tray.ps1
 
-# Package -> dist\qwen4-engine-win-x64-<date>.zip (close the tray first; -BuildEngine also rebuilds the server)
+# Package -> dist\tokenkessel-win-x64-<date>.zip (close the tray first; -BuildEngine also rebuilds the server)
 powershell -ExecutionPolicy Bypass -File engine-hip\windows\package-dist.ps1 [-BuildEngine] [-WslDistro <name>] [-NoLlama]
 ```
 
 The package contains the server, the tray, the VC++ runtime, the files from `engine-hip\windows\dist-files\`, this README,
 a `VERSION.txt` (commits, HIP SDK/driver version, SHA256) and, unless `-NoLlama`, the folder `llama.cpp\` of the repo
 (not in git: the unpacked llama.cpp release, see [Other models with llama.cpp](#other-models-with-llamacpp)). `package-dist.ps1` deletes
-`dist\qwen4-engine\` in the process – if the tray runs from there, back up `run\settings.ini` first.
+`dist\tokenkessel\` in the process – if the tray runs from there, back up `run\settings.ini` first.
 The package can be built on a host without Visual Studio and HIP SDK: the VC++ runtime DLLs then come from
 `System32` (installed VC++ redistributable), the HIP SDK version from `build-win\hip-sdk-version.txt` (written by
 `build-engine.ps1`, so copy it along when `build-win\` comes from another machine).
@@ -459,7 +477,7 @@ Kernel profile of a decode step: `QWEN4_KPROF=1` + `qwen4_hip_bench --kprof N --
 `python -I bench\kprof_floor.py <log>` ranks its kernels against the memory-bandwidth floor.
 
 Prompt-cache reuse in real use: `python -I bench\reuse_stats.py [server.log]` (default: the tray log in
-`dist\qwen4-engine\run\`) sums the `[req]` lines – prefill time per mode and how much of it a rewindable cache
+`dist\tokenkessel\run\`) sums the `[req]` lines – prefill time per mode and how much of it a rewindable cache
 could have saved. `bench\reuse_log_check.py <port>` exercises the cold / reuse / full paths against a test server.
 
 Without Python on the host: `bench\bench_server.ps1 <port> <label> <runs> greedy|think` and

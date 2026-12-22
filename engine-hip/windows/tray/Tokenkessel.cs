@@ -1,6 +1,6 @@
-// Qwen4 Engine tray launcher: starts/stops qwen4_hip_server in the background, shows its state in the notification
-// area (like Ollama), a status dashboard (tiles + history charts from /metrics and the Windows GPU performance
-// counters), an optional always-on-top mini widget for the desktop and a settings dialog. UI in German or English.
+// Tokenkessel, tray launcher for local LLM servers: starts/stops qwen4_hip_server or llama-server in the background,
+// shows its state in the notification area (like Ollama), a status dashboard (tiles + history charts from /metrics and
+// the Windows GPU performance counters), an optional always-on-top mini widget and a settings dialog. UI in German or English.
 // Build: engine-hip\windows\tray\build-tray.ps1 (C# 7.3, .NET Framework 4.8, WinForms; no extra installs).
 using System;
 using System.Collections.Generic;
@@ -10,6 +10,7 @@ using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Net;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -18,7 +19,10 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace Qwen4Tray
+[assembly: AssemblyTitle("Tokenkessel")]   // name shown by Task Manager and Windows notifications
+[assembly: AssemblyProduct("Tokenkessel")]
+
+namespace Tokenkessel
 {
     static class Program
     {
@@ -34,6 +38,7 @@ namespace Qwen4Tray
             try { SetProcessDPIAware(); } catch { }
             Ui.Init();
             bool created;
+            // Names from before the rename (Qwen4Tray.exe): the old and the new tray must never run side by side.
             using (var mutex = new Mutex(true, "Qwen4EngineTray_SingleInstance", out created))
             using (var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "Qwen4EngineTray_ShowStatus"))
             {
@@ -548,7 +553,7 @@ namespace Qwen4Tray
         public void Save()
         {
             var sb = new StringBuilder();
-            sb.AppendLine("# Qwen4 Engine tray settings. Easiest: tray menu \"Settings...\"; edit by hand only while the tray is closed.");
+            sb.AppendLine("# Tokenkessel settings. Easiest: tray menu \"Settings...\"; edit by hand only while the tray is closed.");
             sb.AppendLine("# Backend = engine (qwen4_hip_server) or llama (llama-server from llama.cpp)");
             sb.AppendLine("Backend=" + Backend);
             sb.AppendLine("ServerExe=" + ServerExe);
@@ -1211,7 +1216,8 @@ namespace Qwen4Tray
     sealed class TrayContext : ApplicationContext
     {
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        const string RunValue = "Qwen4EngineTray";
+        const string RunValue = "Tokenkessel";
+        const string OldRunValue = "Qwen4EngineTray"; // autostart entry of Qwen4Tray.exe (name before the rename)
 
         public Settings Cfg { get; private set; }
         public readonly History Hist = new History();
@@ -1269,7 +1275,7 @@ namespace Qwen4Tray
         public string LogFile { get { return Path.Combine(Cfg.RunDir, "server.log"); } }
         public int Pid { get { try { return proc != null && !proc.HasExited ? proc.Id : 0; } catch { return 0; } } }
         public long ServerRamBytes { get { try { if (proc == null || proc.HasExited) return 0; proc.Refresh(); return proc.WorkingSet64; } catch { return 0; } } }
-        // App icon (Qwen4Tray.ico, embedded by build-tray.ps1) for windows; the tray keeps the coloured state icons.
+        // App icon (Tokenkessel.ico, embedded by build-tray.ps1) for windows; the tray keeps the coloured state icons.
         static Icon appIcon;
         public Icon WindowIcon
         {
@@ -1278,7 +1284,7 @@ namespace Qwen4Tray
                 if (appIcon == null)
                     try
                     {
-                        using (var s = typeof(TrayContext).Assembly.GetManifestResourceStream("Qwen4Tray.ico"))
+                        using (var s = typeof(TrayContext).Assembly.GetManifestResourceStream("Tokenkessel.ico"))
                             if (s != null) appIcon = new Icon(s);
                     }
                     catch { }
@@ -1288,6 +1294,7 @@ namespace Qwen4Tray
 
         public TrayContext()
         {
+            MigrateAutostart();
             Cfg = Settings.Load();
             L.Apply(Cfg.Language);
             Pal.Apply(Cfg.Theme);
@@ -1903,7 +1910,7 @@ namespace Qwen4Tray
             if (spillWarned) return;
             spillWarned = true;
             Log("[tray] WARNING: " + VramHint.Replace(Environment.NewLine, " "));
-            icon.ShowBalloonTip(10000, L.T("Qwen4 Engine: VRAM voll", "Qwen4 Engine: VRAM full"),
+            icon.ShowBalloonTip(10000, L.T("Tokenkessel: VRAM voll", "Tokenkessel: VRAM full"),
                 string.Format(Ui.Cul, L.T("Windows hat ~{0:N0} MB in den Arbeitsspeicher ausgelagert, die Ausgabe ist ca. 10 % langsamer. Klicken für Abhilfe.",
                                           "Windows moved ~{0:N0} MB into system RAM, output is about 10 % slower. Click for how to fix it."), spill),
                 ToolTipIcon.Warning);
@@ -1914,7 +1921,7 @@ namespace Qwen4Tray
         static readonly string[] NotClosable =
         {
             "csrss", "explorer", "shellexperiencehost", "startmenuexperiencehost", "searchhost", "searchapp", "lockapp",
-            "textinputhost", "shellhost", "applicationframehost", "systemsettings", "qwen4tray"
+            "textinputhost", "shellhost", "applicationframehost", "systemsettings", "tokenkessel", "qwen4tray"
         };
 
         string BuildVramHint(double spill, int pid)
@@ -2179,7 +2186,7 @@ namespace Qwen4Tray
             {
                 var r = MessageBox.Show(L.T("Die Server-Einstellungen wurden geändert.\n\nServer jetzt neu starten, um sie zu übernehmen?",
                                             "The server settings have changed.\n\nRestart the server now to apply them?"),
-                                        "Qwen4 Engine", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                                        "Tokenkessel", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (r == DialogResult.Yes) RestartServer();
             }
         }
@@ -2220,7 +2227,7 @@ namespace Qwen4Tray
 
         public void CopyUrl()
         {
-            try { Clipboard.SetText(Cfg.ApiUrl); icon.ShowBalloonTip(2000, "Qwen4 Engine", Cfg.ApiUrl + L.T(" kopiert", " copied"), ToolTipIcon.Info); } catch { }
+            try { Clipboard.SetText(Cfg.ApiUrl); icon.ShowBalloonTip(2000, "Tokenkessel", Cfg.ApiUrl + L.T(" kopiert", " copied"), ToolTipIcon.Info); } catch { }
         }
 
         public void OpenLog() { OpenFile(LogFile); }
@@ -2250,7 +2257,30 @@ namespace Qwen4Tray
                 using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
                 {
                     if (!on) k.DeleteValue(RunValue, false);
-                    else k.SetValue(RunValue, Settings.Quote(Application.ExecutablePath));
+                    else
+                    {
+                        k.SetValue(RunValue, Settings.Quote(Application.ExecutablePath));
+                        k.DeleteValue(OldRunValue, false); // otherwise both trays start at logon
+                    }
+                }
+            }
+            catch { }
+        }
+
+        // Update over an installation from before the rename: its autostart entry (Qwen4Tray.exe in this folder) moves to
+        // this exe. An entry of another folder (e.g. the production install seen from a development build) stays as it is.
+        static void MigrateAutostart()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(RunKey, true))
+                {
+                    var old = k == null ? null : k.GetValue(OldRunValue) as string;
+                    if (old == null) return;
+                    string oldExe = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "Qwen4Tray.exe");
+                    if (!string.Equals(old.Trim().Trim('"'), oldExe, StringComparison.OrdinalIgnoreCase)) return;
+                    k.SetValue(RunValue, Settings.Quote(Application.ExecutablePath));
+                    k.DeleteValue(OldRunValue, false);
                 }
             }
             catch { }
@@ -2318,12 +2348,21 @@ namespace Qwen4Tray
                 using (var g = Graphics.FromImage(bmp))
                 {
                     g.SmoothingMode = SmoothingMode.AntiAlias;
-                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                     g.Clear(Color.Transparent);
                     using (var b = new SolidBrush(c)) g.FillEllipse(b, 1, 1, 30, 30);
-                    using (var f = new Font("Segoe UI", 17f, FontStyle.Bold, GraphicsUnit.Pixel))
-                    using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-                        g.DrawString("Q", f, Brushes.White, new RectangleF(0, 0, 32, 32), sf);
+                    // Kettle with three tokens rising from it: the shape of the app icon (make-icon.ps1).
+                    using (var p = new GraphicsPath())
+                    using (var rim = new Pen(Color.White, 3f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    {
+                        p.AddBezier(24f, 16f, 25f, 28f, 7f, 28f, 8f, 16f);
+                        p.CloseFigure();
+                        g.FillPath(Brushes.White, p);
+                        g.DrawLine(rim, 7.5f, 15.5f, 24.5f, 15.5f);
+                        g.FillEllipse(Brushes.White, 9f, 8.2f, 3.6f, 3.6f);
+                        g.FillEllipse(Brushes.White, 14.2f, 5.2f, 3.6f, 3.6f);
+                        g.FillEllipse(Brushes.White, 19.4f, 8.2f, 3.6f, 3.6f);
+                    }
                 }
                 return Icon.FromHandle(bmp.GetHicon());
             }
@@ -3155,7 +3194,7 @@ namespace Qwen4Tray
         {
             this.ctx = ctx;
             var p = Pal.Cur;
-            Text = "Qwen4 Engine – Status";
+            Text = "Tokenkessel – Status";
             AutoScaleMode = AutoScaleMode.None;
             Font = Fx.Base;
             BackColor = p.Plane;
@@ -3719,7 +3758,7 @@ namespace Qwen4Tray
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;
             Font = Fx.Base;
-            Text = "Qwen4 Mini";
+            Text = "Tokenkessel Mini";
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
                      ControlStyles.ResizeRedraw, true);
             BackColor = Pal.Cur.Surface;
@@ -3962,7 +4001,7 @@ namespace Qwen4Tray
         {
             this.ctx = ctx;
             var p = Pal.Cur;
-            Text = L.T("Qwen4 Engine – Einstellungen", "Qwen4 Engine – Settings");
+            Text = L.T("Tokenkessel – Einstellungen", "Tokenkessel – Settings");
             AutoScaleMode = AutoScaleMode.None;
             Font = Fx.Base;
             BackColor = p.Plane;

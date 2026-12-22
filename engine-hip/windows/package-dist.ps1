@@ -1,6 +1,6 @@
-# Package engine + tray into a portable zip: dist\qwen4-engine-win-x64-<yyyyMMdd>.zip
+# Package engine + tray into a portable zip: dist\tokenkessel-win-x64-<yyyyMMdd>.zip
 #   powershell -ExecutionPolicy Bypass -File engine-hip\windows\package-dist.ps1 [-BuildEngine]
-# Rebuilds the tray app (and the engine with -BuildEngine), stages dist\qwen4-engine\ and zips it.
+# Rebuilds the tray app (and the engine with -BuildEngine), stages dist\tokenkessel\ and zips it.
 # Package contents: server, tray, VC++ runtime, engine-hip\windows\dist-files\*, the project README.md, VERSION.txt and,
 # if present, the llama.cpp release in <root>\llama.cpp\ (alternative backend of the tray; unpack a
 # llama-*-bin-win-vulkan-x64.zip there, all files; a ROCm build also needs llama.cpp\rocm\, see README
@@ -12,19 +12,19 @@ $ErrorActionPreference = 'Stop'
 $root    = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $engine  = Join-Path $root 'src\rdna3-qwen4-opt'
 $server  = Join-Path $engine 'engine\build-win\qwen4_hip_server.exe'
-$tray    = Join-Path $PSScriptRoot 'tray\bin\Qwen4Tray.exe'
+$tray    = Join-Path $PSScriptRoot 'tray\bin\Tokenkessel.exe'
 $files   = Join-Path $PSScriptRoot 'dist-files'
 $dist    = Join-Path $root 'dist'
-$stage   = Join-Path $dist 'qwen4-engine'
-$zip     = Join-Path $dist ("qwen4-engine-win-x64-{0:yyyyMMdd}.zip" -f (Get-Date))
+$stage   = Join-Path $dist 'tokenkessel'
+$zip     = Join-Path $dist ("tokenkessel-win-x64-{0:yyyyMMdd}.zip" -f (Get-Date))
 # Never replace an existing (possibly published) zip: a second package on the same day gets a letter suffix (b, c, ...)
 for ($c = [int][char]'b'; (Test-Path $zip) -and $c -le [int][char]'z'; $c++) {
-    $zip = Join-Path $dist ("qwen4-engine-win-x64-{0:yyyyMMdd}{1}.zip" -f (Get-Date), [char]$c)
+    $zip = Join-Path $dist ("tokenkessel-win-x64-{0:yyyyMMdd}{1}.zip" -f (Get-Date), [char]$c)
 }
 $llama   = Join-Path $root 'llama.cpp'
 $withLlama = (-not $NoLlama) -and (Test-Path (Join-Path $llama 'llama-server.exe'))
 
-if (Get-Process Qwen4Tray -ErrorAction SilentlyContinue) { throw 'Qwen4Tray.exe is running - close it first (the exe is rebuilt).' }
+if (Get-Process Tokenkessel -ErrorAction SilentlyContinue) { throw 'Tokenkessel.exe is running - close it first (the exe is rebuilt).' }
 if ($BuildEngine) { & (Join-Path $PSScriptRoot 'build-engine.ps1') -Target qwen4_hip_server | Out-Host }
 & (Join-Path $PSScriptRoot 'tray\build-tray.ps1') -WslDistro $WslDistro | Out-Null
 foreach ($f in $server, $tray) { if (-not (Test-Path $f)) { throw "Missing $f" } }
@@ -32,7 +32,7 @@ foreach ($f in $server, $tray) { if (-not (Test-Path $f)) { throw "Missing $f" }
 $crtDlls = 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'
 $crt = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2019\*\VC\Redist\MSVC" -Directory -ErrorAction SilentlyContinue |
        Sort-Object Name -Descending | % { Join-Path $_.FullName 'x64\Microsoft.VC142.CRT' } | ? { Test-Path $_ } | Select-Object -First 1
-# Host without Visual Studio: runtime DLLs from the previous package (dist\qwen4-engine), else from System32 (the
+# Host without Visual Studio: runtime DLLs from the previous package (dist\tokenkessel), else from System32 (the
 # installed VC++ redistributable). The server exe comes from build-win either way (built here, on another machine
 # or in Windows Sandbox).
 $prevVersion = Join-Path $stage 'VERSION.txt'
@@ -97,19 +97,19 @@ if (-not $drv) {   # eGPU unplugged: Win32_VideoController lists only present ad
     if ($pnp) { $drv = (Get-PnpDeviceProperty -InstanceId $pnp.InstanceId -KeyName 'DEVPKEY_Device_DriverVersion' -ErrorAction SilentlyContinue).Data }
 }
 $version = @"
-Qwen4 Engine for Windows - build $(Get-Date -Format 'yyyy-MM-dd HH:mm')
+Tokenkessel for Windows - build $(Get-Date -Format 'yyyy-MM-dd HH:mm')
 engine (rdna3-qwen4-opt, branch $engineBranch): $engineCommit$engineDirty
 project:                                       $projectCommit
 built with AMD HIP SDK $hip, gfx1100; tested with AMD driver $drv
 qwen4_hip_server.exe  $((Get-Item $server).LastWriteTime.ToString('yyyy-MM-dd HH:mm'))  $((Get-FileHash $server -Algorithm SHA256).Hash)
-Qwen4Tray.exe         $((Get-Item $tray).LastWriteTime.ToString('yyyy-MM-dd HH:mm'))  $((Get-FileHash $tray -Algorithm SHA256).Hash)
+Tokenkessel.exe       $((Get-Item $tray).LastWriteTime.ToString('yyyy-MM-dd HH:mm'))  $((Get-FileHash $tray -Algorithm SHA256).Hash)
 llama.cpp\            $(if ($withLlama) { "llama-server $llamaVersion (ggml-org release, unchanged)" } else { 'not included' })
 "@
 [IO.File]::WriteAllText((Join-Path $stage 'VERSION.txt'), ($version -replace "`r?`n", "`r`n"), $utf8)
 
 if (Test-Path $zip) { Remove-Item -Force $zip }
 # .NET ZipFile instead of Compress-Archive: the ROCm build's ggml-hip.dll is ~2 GB (Compress-Archive in PowerShell 5.1 is
-# slow and limited to 2 GB per file). Same layout: the zip contains the folder qwen4-engine\.
+# slow and limited to 2 GB per file). Same layout: the zip contains the folder tokenkessel\.
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
 Get-ChildItem $stage | Select-Object Name, Length | Format-Table -AutoSize | Out-Host

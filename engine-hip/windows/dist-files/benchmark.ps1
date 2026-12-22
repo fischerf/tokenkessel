@@ -53,10 +53,10 @@ try {
     if (Test-Path $hipDll) { Check 'HIP runtime' 'PASS' ('amdhip64_7.dll ' + (Get-Item $hipDll).VersionInfo.FileVersion) }
     else { Check 'HIP runtime' 'FAIL' 'amdhip64_7.dll missing - install a current AMD graphics driver'; throw 'stop' }
 
-    $tray = @((Join-Path $here 'Qwen4Tray.exe'), (Join-Path $here '..\tray\bin\Qwen4Tray.exe')) | ? { Test-Path $_ } | Select-Object -First 1
+    $tray = @((Join-Path $here 'Tokenkessel.exe'), (Join-Path $here '..\tray\bin\Tokenkessel.exe')) | ? { Test-Path $_ } | Select-Object -First 1
     $devs = Get-Qwen4Gpus $tray
     $gpuName = ''
-    if ($null -eq $devs) { Check 'GPU list' 'WARN' 'not available (Qwen4Tray.exe missing)' }
+    if ($null -eq $devs) { Check 'GPU list' 'WARN' 'not available (Tokenkessel.exe missing)' }
     else {
         foreach ($d in $devs) { Say ((F '        HIP device {0}: {1}, {2}, {3:N1} GB, PCI {4}' $d.Index $d.Name $d.Arch ($d.Bytes / 1GB) $d.Pci)) }
         $sel = if ($Gpu -eq 'auto') { $devs | ? Supported | Sort-Object Bytes -Descending | Select-Object -First 1 } else { $devs | ? { "$($_.Index)" -eq $Gpu } | Select-Object -First 1 }

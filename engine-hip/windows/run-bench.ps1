@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'dist-files\qwen4-common.ps1')
 $Model = if ($Model) { Resolve-Qwen4Model $Model } else { Get-Qwen4DefaultModel $root }
-$hip = Select-Qwen4Gpu $Gpu (Get-Qwen4TrayExe $root)
+$hip = Select-Qwen4Gpu $Gpu (Get-TrayExe $root)
 if ($null -ne $hip) { $env:HIP_VISIBLE_DEVICES = $hip }
 $exe  = Join-Path $root 'src\rdna3-qwen4-opt\engine\build-win\qwen4_hip_bench.exe'
 $logDir = Join-Path $root 'logs\win-engine'

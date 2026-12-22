@@ -1,4 +1,4 @@
-# Draws the Qwen4 Engine app icon (rounded violet→blue tile with a white vector "Q") and writes Qwen4Tray.ico
+# Draws the Tokenkessel app icon (rounded violet→blue tile with a white kettle, tokens rising from it) and writes Tokenkessel.ico
 # (16–48 px as 32-bit DIB frames, 256 px as PNG) plus a 256 px preview PNG. Only System.Drawing, nothing installed.
 #   powershell -ExecutionPolicy Bypass -File engine-hip\windows\tray\make-icon.ps1
 $ErrorActionPreference = 'Stop'
@@ -9,7 +9,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 
-public static class Qwen4Icon
+public static class KettleIcon
 {
     static GraphicsPath Round(RectangleF r, float rad)
     {
@@ -51,13 +51,17 @@ public static class Qwen4Icon
                     }
                 }
             }
-            // Vector "Q": ring + diagonal tail with round caps.
-            float cx = s * 0.47f, cy = s * 0.46f, r = s * 0.245f;
-            float w = Math.Max(2f, s * 0.125f);
-            using (var pen = new Pen(Color.White, w) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            // Kettle: bowl + rim, three tokens above it (same shape as the tray icon, MakeIcon in Tokenkessel.cs).
+            using (var bowl = new GraphicsPath())
+            using (var rim = new Pen(Color.White, Math.Max(1.6f, s * 0.095f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
-                g.DrawEllipse(pen, cx - r, cy - r, 2 * r, 2 * r);
-                g.DrawLine(pen, cx + r * 0.18f, cy + r * 0.38f, cx + r * 0.98f, cy + r * 1.12f);
+                bowl.AddBezier(s * 0.755f, s * 0.50f, s * 0.79f, s * 0.90f, s * 0.21f, s * 0.90f, s * 0.245f, s * 0.50f);
+                bowl.CloseFigure();
+                g.FillPath(Brushes.White, bowl);
+                g.DrawLine(rim, s * 0.225f, s * 0.485f, s * 0.775f, s * 0.485f);
+                float d = Math.Max(2f, s * 0.12f);
+                foreach (var t in new[] { new PointF(0.33f, 0.31f), new PointF(0.50f, 0.215f), new PointF(0.67f, 0.31f) })
+                    g.FillEllipse(Brushes.White, s * t.X - d / 2, s * t.Y - d / 2, d, d);
             }
         }
         return bmp;
@@ -117,7 +121,7 @@ public static class Qwen4Icon
     }
 }
 '@
-$ico = Join-Path $PSScriptRoot 'Qwen4Tray.ico'
-$png = Join-Path $PSScriptRoot 'Qwen4Tray-icon-preview.png'
-[Qwen4Icon]::Write($ico, $png)
+$ico = Join-Path $PSScriptRoot 'Tokenkessel.ico'
+$png = Join-Path $PSScriptRoot 'Tokenkessel-icon-preview.png'
+[KettleIcon]::Write($ico, $png)
 Get-Item $ico, $png | Select-Object Name, Length

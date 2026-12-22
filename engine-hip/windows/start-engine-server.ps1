@@ -5,7 +5,7 @@
 # (Find-Qwen4Mmproj). -VisionDevice: cpu (default, no VRAM) or gpu (Vulkan; the server falls back to the CPU if the
 # VRAM left after loading the model is too small).
 # OpenAI-compatible API at http://127.0.0.1:<Port>/v1. Log: logs\win-engine\server-<Port>.log. Stop: Stop-Process -Name qwen4_hip_server
-# Default model: $env:QWEN4_MODEL, else the tray's model (dist\qwen4-engine\run\settings.ini), else models\.
+# Default model: $env:QWEN4_MODEL, else the tray's model (dist\tokenkessel\run\settings.ini), else models\.
 param(
     [ValidateSet('0', '1', '2', '3')] [string]$Mtp = '2',
     [int]$Port = 8086,
@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'dist-files\qwen4-common.ps1')
 $Model = if ($Model) { Resolve-Qwen4Model $Model } else { Get-Qwen4DefaultModel $root }
-$hip = Select-Qwen4Gpu $Gpu (Get-Qwen4TrayExe $root)
+$hip = Select-Qwen4Gpu $Gpu (Get-TrayExe $root)
 if ($null -ne $hip) { $env:HIP_VISIBLE_DEVICES = $hip }   # inherited by the server process
 $exe  = if ($ServerExe) { $ServerExe } else { Join-Path $root 'src\rdna3-qwen4-opt\engine\build-win\qwen4_hip_server.exe' }
 if (-not (Test-Path $exe)) { throw "Missing $exe (build with engine-hip\windows\build-engine.ps1)" }

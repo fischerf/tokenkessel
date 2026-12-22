@@ -27,7 +27,7 @@ foreach ($n in 'llama-server', 'qwen4_hip_server') {
     $other = Get-Process $n -ErrorAction SilentlyContinue
     if ($other) { throw "$n is already running (PID $($other.Id -join ', ')) - stop it first." }
 }
-$hip = Select-Qwen4Gpu $Gpu (Join-Path $here 'Qwen4Tray.exe')
+$hip = Select-Qwen4Gpu $Gpu (Join-Path $here 'Tokenkessel.exe')
 if ($null -ne $hip) { $env:HIP_VISIBLE_DEVICES = $hip }   # inherited by the server process
 
 Write-Host "Model: $Model"

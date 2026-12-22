@@ -1,5 +1,5 @@
 # A/B two server executables with bench_server.py (code + prose, 768 tok) and optionally the xtx workloads.
-#   powershell -ExecutionPolicy Bypass -File bench\ab_exe.ps1 -Exes 'prod=dist\qwen4-engine\qwen4_hip_server.exe,new=src\rdna3-qwen4-opt\engine\build-win\qwen4_hip_server.exe' -Out ab-x [-Mtp 1] [-Profiles 'greedy,think'] [-Runs 2] [-Xtx -XtxWorkloads <AMD-XTX-Qwen4-Engine>\bench\workloads]
+#   powershell -ExecutionPolicy Bypass -File bench\ab_exe.ps1 -Exes 'prod=dist\tokenkessel\qwen4_hip_server.exe,new=src\rdna3-qwen4-opt\engine\build-win\qwen4_hip_server.exe' -Out ab-x [-Mtp 1] [-Profiles 'greedy,think'] [-Runs 2] [-Xtx -XtxWorkloads <AMD-XTX-Qwen4-Engine>\bench\workloads]
 param([string]$Exes, [string]$Out = 'ab-exe', [string]$Mtp = '1', [int]$Ctx = 131072, [string]$Profiles = 'greedy,think',
       [int]$Runs = 2, [switch]$Xtx, [int]$Rounds = 1,
       [string]$XtxWorkloads = (Join-Path (Split-Path $PSScriptRoot -Parent) 'archive\AMD-XTX-Qwen4-Engine\bench\workloads'))

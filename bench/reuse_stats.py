@@ -1,7 +1,7 @@
 """Summarise the server's per-request "[req]" lines: how much prefill time went into tokens a rewindable
 prefix cache (checkpoints / conversation slots) could have reused.
 
-   python -I bench/reuse_stats.py [server.log ...]      (default: dist/qwen4-engine/run/server.log)
+   python -I bench/reuse_stats.py [server.log ...]      (default: dist/tokenkessel/run/server.log)
 
 mode cold  = nothing cached (first request after start)
 mode reuse = prompt extended the cached history -> only the new tokens were prefilled
@@ -18,7 +18,7 @@ LINE = re.compile(r'^\[req\] (\S+ \S+) (\S+) ua="([^"]*)" \| mode=(\w+) prompt=(
 
 
 def main():
-    paths = sys.argv[1:] or ['dist/qwen4-engine/run/server.log']
+    paths = sys.argv[1:] or ['dist/tokenkessel/run/server.log']
     rows = []
     for p in paths:
         for line in open(p, encoding='utf-8', errors='replace'):

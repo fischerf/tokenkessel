@@ -1,5 +1,5 @@
 # Shared helpers for the console launchers (dot-sourced): model folder -> GGUF file, GPU selection.
-# Same rules as the tray app (Qwen4Tray.cs: ModelPath, GpuProbe).
+# Same rules as the tray app (Tokenkessel.cs: ModelPath, GpuProbe).
 
 # Model may be a folder (searched up to 3 levels deep, shallowest first) or a GGUF file. Split models resolve to
 # shard 1 ("-00001-of-0000N.gguf"); mmproj-* (vision projector) and mtp-* (standalone MTP heads) are skipped.
@@ -35,13 +35,13 @@ function Resolve-Qwen4Model([string]$Path) {
 }
 
 # Default model for the development scripts in a source checkout (<Root> = repository root): $env:QWEN4_MODEL (folder
-# or GGUF file), else Model= from the packaged tray's settings (dist\qwen4-engine\run\settings.ini), else <Root>\models.
+# or GGUF file), else Model= from the packaged tray's settings (dist\tokenkessel\run\settings.ini), else <Root>\models.
 # Returns the resolved shard-1 GGUF file.
 function Get-Qwen4DefaultModel([string]$Root) {
     $m = $env:QWEN4_MODEL
     if (-not $m) {
-        $ini = Join-Path $Root 'dist\qwen4-engine\run\settings.ini'
-        if (Test-Path $ini) { $line = Get-Content $ini | ? { $_ -like 'Model=*' } | Select-Object -First 1; if ($line) { $m = $line.Substring(6).Trim() } }
+        $ini = @('tokenkessel', 'qwen4-engine') | % { Join-Path $Root "dist\$_\run\settings.ini" } | ? { Test-Path $_ } | Select-Object -First 1   # qwen4-engine: package folder before the rename
+        if ($ini) { $line = Get-Content $ini | ? { $_ -like 'Model=*' } | Select-Object -First 1; if ($line) { $m = $line.Substring(6).Trim() } }
     }
     if (-not $m) { $m = Join-Path $Root 'models' }
     try { return Resolve-Qwen4Model $m }
@@ -72,13 +72,13 @@ function Find-Qwen4Mmproj([string]$ModelFile) {
     return $null
 }
 
-# Qwen4Tray.exe used as GPU-list helper in a source checkout: the packaged one, else the development build.
-function Get-Qwen4TrayExe([string]$Root) {
-    @((Join-Path $Root 'dist\qwen4-engine\Qwen4Tray.exe'), (Join-Path $Root 'engine-hip\windows\tray\bin\Qwen4Tray.exe')) |
+# Tokenkessel.exe used as GPU-list helper in a source checkout: the packaged one, else the development build.
+function Get-TrayExe([string]$Root) {
+    @((Join-Path $Root 'dist\tokenkessel\Tokenkessel.exe'), (Join-Path $Root 'engine-hip\windows\tray\bin\Tokenkessel.exe')) |
         ? { Test-Path $_ } | Select-Object -First 1
 }
 
-# Lists the HIP devices via "Qwen4Tray.exe --list-gpus" (a child process; the launcher itself never loads HIP).
+# Lists the HIP devices via "Tokenkessel.exe --list-gpus" (a child process; the launcher itself never loads HIP).
 # Returns objects Index/Bytes/Pci/Arch/Name/Supported, or $null if the tray exe is missing or the probe failed.
 # The engine is built for gfx1100 only (RX 7900 XTX/XT/GRE, PRO W7800/W7900); an empty Arch (unknown) is allowed.
 function Get-Qwen4Gpus([string]$TrayExe) {
@@ -124,7 +124,7 @@ function Select-Qwen4Gpu([string]$Gpu, [string]$TrayExe) {
     if (-not $Gpu) { $Gpu = 'auto' }
     $devs = Get-Qwen4Gpus $TrayExe
     if ($null -eq $devs) {
-        if ($Gpu -eq 'auto') { Write-Warning 'GPU list unavailable (Qwen4Tray.exe not found); HIP_VISIBLE_DEVICES unchanged'; return $null }
+        if ($Gpu -eq 'auto') { Write-Warning 'GPU list unavailable (Tokenkessel.exe not found); HIP_VISIBLE_DEVICES unchanged'; return $null }
         return $Gpu
     }
     if ($devs.Count -eq 0) { throw 'No AMD GPU found (eGPU not plugged in or AMD driver missing).' }

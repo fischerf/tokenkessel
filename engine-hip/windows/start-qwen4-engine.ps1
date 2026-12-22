@@ -6,7 +6,7 @@
 #   ... -Model <model folder or GGUF file> -Gpu <auto|HIP device index>
 #
 # -Model: a folder is searched for shard 1 of the GGUF model (see dist-files\qwen4-common.ps1); default =
-# $env:QWEN4_MODEL, else Model= from the tray's settings (dist\qwen4-engine\run\settings.ini), else models\.
+# $env:QWEN4_MODEL, else Model= from the tray's settings (dist\tokenkessel\run\settings.ini), else models\.
 # -Gpu auto = the gfx1100 GPU with the most memory (e.g. the XTX behind a Ryzen iGPU, or an eGPU).
 #
 # The server runs in its own console window (log output there); close the window or Stop-Process to stop it.
@@ -30,7 +30,7 @@ if (-not (Test-Path $server)) { $server = Join-Path $root 'src\rdna3-qwen4-opt\e
 if (-not (Test-Path $server)) { throw "Missing: $server" }
 $Model = if ($Model) { Resolve-Qwen4Model $Model } else { Get-Qwen4DefaultModel $root }
 Write-Host "Model: $Model"
-$tray = Get-Qwen4TrayExe $root   # GPU list helper (--list-gpus)
+$tray = Get-TrayExe $root   # GPU list helper (--list-gpus)
 if (-not (Test-Path "$env:WINDIR\System32\amdhip64_7.dll")) {
     throw 'HIP runtime amdhip64_7.dll not found in System32 (AMD Adrenalin driver with HIP 7 runtime missing?)'
 }

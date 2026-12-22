@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Qwen4 Chat</title>
+<title>Tokenkessel Chat</title>
 <!--
-  Minimal chat page for the Qwen4 HIP engine's OpenAI-compatible API (default http://127.0.0.1:8085/v1).
+  Minimal chat page for Tokenkessel's OpenAI-compatible API (default http://127.0.0.1:8085/v1).
   Open this file directly in a browser (double-click); the server sends CORS headers, no web server needed.
   Self-contained: no external scripts, fonts or CDNs. Model output is inserted as text (never as HTML).
 -->
@@ -88,7 +88,7 @@
 </head>
 <body>
 <header>
-  <h1>Qwen4 Chat</h1>
+  <h1>Tokenkessel Chat</h1>
   <div id="status" title=""><span class="dot"></span><span id="statusText">checking…</span></div>
   <div class="spacer"></div>
   <button id="btnSettings" type="button">Settings</button>
@@ -167,7 +167,7 @@ async function checkHealth() {
   } catch (e) {
     st.className = "bad";
     $("statusText").textContent = "server not reachable";
-    st.title = "Start the server (Qwen4Tray.exe) or check the API URL in Settings.";
+    st.title = "Start the server (Tokenkessel.exe) or check the API URL in Settings.";
   }
 }
 
