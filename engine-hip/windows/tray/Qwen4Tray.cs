@@ -4367,7 +4367,8 @@ namespace Qwen4Tray
             cbLang.SelectedIndex = li < 0 ? 0 : li;
             tbOllama.Text = s.OllamaModel;
             int bi = s.Llama ? 1 : 0;
-            if (cbBackend.SelectedIndex == bi) ShowBackend(bi); else cbBackend.SelectedIndex = bi; // the event calls ShowBackend
+            cbBackend.SelectedIndex = bi;               // calls ShowBackend through the event, but not in the constructor
+            if (shownBackend != bi) ShowBackend(bi);    // (handler not attached yet) or if the index did not change
         }
 
         Settings Collect(out string err)
