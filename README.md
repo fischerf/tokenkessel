@@ -393,7 +393,7 @@ This section only concerns the source repository, not the zip package.
 
 | Path | Contents |
 |---|---|
-| `src/rdna3-qwen4-opt/` | engine source as a **git submodule**: [fischerf/rdna3-qwen4-opt](https://github.com/fischerf/rdna3-qwen4-opt), branch `windows-port` = upstream [Theblackcat98/rdna3-qwen4-opt](https://github.com/Theblackcat98/rdna3-qwen4-opt) + the Windows port and optimisations |
+| `src/rdna3-qwen4-opt/` | engine source as a **git submodule**: [fischerf/rdna3-qwen4-opt](https://github.com/fischerf/rdna3-qwen4-opt), branch `main` = upstream [Theblackcat98/rdna3-qwen4-opt](https://github.com/Theblackcat98/rdna3-qwen4-opt) + the Windows port and optimisations |
 | `engine-hip/windows/` | `build-engine.ps1`, `start-qwen4-engine.ps1` (console server), `start-engine-server.ps1` + `run-bench.ps1` (measurements), `package-dist.ps1` + `dist-files/` (package, incl. the self-test `benchmark.ps1`) |
 | `engine-hip/windows/tray/` | tray app `Tokenkessel.cs` (C# 7.3, .NET Framework 4.8, WinForms) + `build-tray.ps1` |
 | `engine-hip/windows/sandbox/` | engine build in Windows Sandbox for hosts without the build tools (`build-engine-sandbox.ps1`) |

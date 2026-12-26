@@ -1,4 +1,4 @@
 [submodule "src/rdna3-qwen4-opt"]
 	path = src/rdna3-qwen4-opt
 	url = https://github.com/fischerf/rdna3-qwen4-opt.git
-	branch = windows-port
+	branch = main
