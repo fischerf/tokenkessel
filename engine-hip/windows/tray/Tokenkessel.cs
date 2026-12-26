@@ -304,22 +304,24 @@ namespace Tokenkessel
         static int cacheCount;
         static DateTime cacheAt;
 
-        public static string Resolve(string path) { string err; int n; return Resolve(path, out err, out n); }
+        public static string Resolve(string path, string ext = "gguf") { string err; int n; return Resolve(path, out err, out n, ext); }
 
         // Returns the GGUF file to pass to -m, or null (err set). count = number of candidate models in the folder.
-        public static string Resolve(string path, out string err, out int count)
+        // ext: file type searched in a folder ("gguf", or "basalt" for Krater).
+        public static string Resolve(string path, out string err, out int count, string ext = "gguf")
         {
             path = (path ?? "").Trim().Trim('"');
+            string key = ext + "|" + path;
             lock (gate)
             {
-                if (path == cacheKey && (DateTime.Now - cacheAt).TotalSeconds < 5) { err = cacheErr; count = cacheCount; return cacheFile; }
-                string f = ResolveUncached(path, out err, out count);
-                cacheKey = path; cacheFile = f; cacheErr = err; cacheCount = count; cacheAt = DateTime.Now;
+                if (key == cacheKey && (DateTime.Now - cacheAt).TotalSeconds < 5) { err = cacheErr; count = cacheCount; return cacheFile; }
+                string f = ResolveUncached(path, ext, out err, out count);
+                cacheKey = key; cacheFile = f; cacheErr = err; cacheCount = count; cacheAt = DateTime.Now;
                 return f;
             }
         }
 
-        static string ResolveUncached(string path, out string err, out int count)
+        static string ResolveUncached(string path, string ext, out string err, out int count)
         {
             err = null; count = 0;
             if (path.Length == 0) { err = L.T("kein Modell angegeben", "no model set"); return null; }
@@ -336,7 +338,7 @@ namespace Tokenkessel
                     foreach (var d in level)
                     {
                         if (++dirs > 300) break;
-                        try { foreach (var f in Directory.GetFiles(d, "*.gguf")) if (IsModelFile(f)) found.Add(f); } catch { }
+                        try { foreach (var f in Directory.GetFiles(d, "*." + ext)) if (IsModelFile(f)) found.Add(f); } catch { }
                         try { next.AddRange(Directory.GetDirectories(d)); } catch { }
                     }
                     if (found.Count > 0)
@@ -348,7 +350,7 @@ namespace Tokenkessel
                     next.Sort(StringComparer.OrdinalIgnoreCase);
                     level = next;
                 }
-                err = L.T("keine GGUF-Modelldatei im Ordner", "no GGUF model file in the folder");
+                err = L.T("keine Modelldatei (*." + ext + ") im Ordner", "no model file (*." + ext + ") in the folder");
                 return null;
             }
             catch (Exception ex) { err = ex.Message; return null; }
@@ -426,8 +428,8 @@ namespace Tokenkessel
 
     // ---------------------------------------------------------------------------------------------------------------
     // Settings: run\settings.ini (key=value) in the project directory (or next to the exe in the portable package).
-    // Backend = engine (qwen4_hip_server, Qwen4-35B-A3B UD-IQ4_XS only) or llama (llama-server from a llama.cpp release,
-    // any GGUF it supports). Each backend keeps its own program, model, model ID and extra arguments; host, port,
+    // Backend = engine (qwen4_hip_server, Qwen4-35B-A3B UD-IQ4_XS only), llama (llama-server from a llama.cpp release,
+    // any GGUF it supports) or krater (basalt.exe of a Krater checkout, *.basalt packs; experimental, not in the package). Each backend keeps its own program, model, model ID and extra arguments; host, port,
     // context, KV format, GPU, reasoning on/off and sampling are shared.
     // ---------------------------------------------------------------------------------------------------------------
     sealed class Settings
@@ -440,7 +442,13 @@ namespace Tokenkessel
                       OllamaModel = "qwen4-35b-a3b:ud-iq4_xs", ExtraArgs = "", Kv = "q4_0", Theme = "auto", Language = "auto",
                       Temp = "", TopP = "", TopK = "", MinP = "", Presence = "", Gpu = "auto",
                       Backend = "engine", DefaultLlamaExe, LlamaExe, LlamaModel, LlamaAlias = "local-model", LlamaArgs = "",
-                      Vision = "gpu", LlamaVision = "gpu";
+                      Vision = "gpu", LlamaVision = "gpu",
+                      DefaultKraterExe, KraterExe, KraterModel, KraterAlias = "qwen4-35b-a3b", KraterArgs = DefaultKraterArgs, KraterVision = "gpu";
+        // Same memory settings as Krater's own presets for a 24 GB card (without the conversation cache on disk). The first
+        // two exist only for mixture-of-experts packs (Qwen4); Krater refuses them for others (Glimmer).
+        public const string DefaultKraterArgs = "--resident-experts --ple-io ram --vram-reserve-mib 700 --prompt-cache 6 --checkpoint-pool-mib 2048 " +
+                                                "--conversation-cache-mib 2048 --conversation-cache-slots 2";
+        public static readonly string[] Backends = { "engine", "llama", "krater" };
         // Runtime only (not saved): llama-server's image encoder was moved to the CPU because the VRAM was full (see
         // TrayContext.CheckLlamaVisionFit).
         public bool VisionForceCpu;
@@ -466,16 +474,24 @@ namespace Tokenkessel
             s.DefaultLlamaExe = Path.Combine(s.Root, @"llama.cpp\llama-server.exe");
             s.LlamaExe = s.DefaultLlamaExe;
             s.LlamaModel = Path.Combine(s.Root, DefaultModelDir);
+            // Krater: a checkout of github.com/syntstar/krater with its own build and .venv (see KraterDirs).
+            s.DefaultKraterExe = Path.Combine(s.Root, @"krater\bin\basalt.exe");
+            s.KraterExe = s.DefaultKraterExe;
+            s.KraterModel = Path.Combine(s.Root, DefaultModelDir);
             return s;
         }
 
         public bool Llama { get { return Backend == "llama"; } }
-        public string RunExe { get { return Llama ? LlamaExe : ServerExe; } }      // program of the selected backend
-        public string RunModel { get { return Llama ? LlamaModel : Model; } }
-        public string RunAlias { get { return Llama ? LlamaAlias : Alias; } }
+        public bool Krater { get { return Backend == "krater"; } }
+        public int BackendIndex { get { return Math.Max(0, Array.IndexOf(Backends, Backend)); } }
+        public string RunExe { get { return Krater ? KraterExe : Llama ? LlamaExe : ServerExe; } }      // program of the selected backend
+        public string RunModel { get { return Krater ? KraterModel : Llama ? LlamaModel : Model; } }
+        public string RunAlias { get { return Krater ? KraterAlias : Llama ? LlamaAlias : Alias; } }
+        public string ModelExt { get { return Krater ? "basalt" : "gguf"; } }
         public int MaxCtx { get { return Llama ? MaxCtxLlama : MaxCtxEngine; } }
-        public string BackendLabel { get { return BackendName(Llama); } }
-        public static string BackendName(bool llama) { return llama ? "llama.cpp" : "Qwen4"; }
+        public string BackendLabel { get { return BackendName(BackendIndex); } }
+        public static string BackendName(int b) { return b == 2 ? "Krater" : b == 1 ? "llama.cpp" : "Qwen4"; }
+        public static string BackendTitle(int b) { return b == 0 ? "Qwen4 Engine" : BackendName(b); }
 
         public static Settings Load()
         {
@@ -493,13 +509,17 @@ namespace Tokenkessel
                     int n;
                     switch (k)
                     {
-                        case "Backend": s.Backend = v.Equals("llama", StringComparison.OrdinalIgnoreCase) ? "llama" : "engine"; break;
+                        case "Backend": s.Backend = Array.IndexOf(Backends, v.ToLowerInvariant()) >= 0 ? v.ToLowerInvariant() : "engine"; break;
                         case "ServerExe": s.ServerExe = v; break;
                         case "Model": s.Model = v; break;
                         case "LlamaExe": s.LlamaExe = v; break;
                         case "LlamaModel": s.LlamaModel = v; break;
                         case "LlamaAlias": s.LlamaAlias = v; break;
                         case "LlamaArgs": s.LlamaArgs = v; break;
+                        case "KraterExe": s.KraterExe = v; break;
+                        case "KraterModel": s.KraterModel = v; break;
+                        case "KraterAlias": s.KraterAlias = v; break;
+                        case "KraterArgs": s.KraterArgs = v; break;
                         case "Host": s.Host = v; break;
                         case "Alias": s.Alias = v; break;
                         case "OllamaModel": s.OllamaModel = v; break;
@@ -527,6 +547,7 @@ namespace Tokenkessel
                         case "ShowMini": s.ShowMini = Bool(v); break;
                         case "Vision": s.Vision = VisMode(v); break;
                         case "LlamaVision": s.LlamaVision = VisMode(v); break;
+                        case "KraterVision": s.KraterVision = VisMode(v); break;
                     }
                 }
             }
@@ -534,6 +555,7 @@ namespace Tokenkessel
             // Folder moved/copied: a stale absolute ServerExe from settings.ini falls back to the default location.
             if (!System.IO.File.Exists(s.ServerExe) && System.IO.File.Exists(s.DefaultServerExe)) s.ServerExe = s.DefaultServerExe;
             if (!System.IO.File.Exists(s.LlamaExe) && System.IO.File.Exists(s.DefaultLlamaExe)) s.LlamaExe = s.DefaultLlamaExe;
+            if (!System.IO.File.Exists(s.KraterExe) && System.IO.File.Exists(s.DefaultKraterExe)) s.KraterExe = s.DefaultKraterExe;
             return s;
         }
 
@@ -554,7 +576,7 @@ namespace Tokenkessel
         {
             var sb = new StringBuilder();
             sb.AppendLine("# Tokenkessel settings. Easiest: tray menu \"Settings...\"; edit by hand only while the tray is closed.");
-            sb.AppendLine("# Backend = engine (qwen4_hip_server) or llama (llama-server from llama.cpp)");
+            sb.AppendLine("# Backend = engine (qwen4_hip_server), llama (llama-server from llama.cpp) or krater (experimental)");
             sb.AppendLine("Backend=" + Backend);
             sb.AppendLine("ServerExe=" + ServerExe);
             sb.AppendLine("# Model = model folder (shard 1 of the GGUF inside is used) or a GGUF file");
@@ -564,6 +586,11 @@ namespace Tokenkessel
             sb.AppendLine("LlamaModel=" + LlamaModel);
             sb.AppendLine("LlamaAlias=" + LlamaAlias);
             sb.AppendLine("LlamaArgs=" + LlamaArgs);
+            sb.AppendLine("# Krater backend (github.com/syntstar/krater, not in the package): <checkout>\\bin\\basalt.exe, *.basalt pack, model ID, extra arguments");
+            sb.AppendLine("KraterExe=" + KraterExe);
+            sb.AppendLine("KraterModel=" + KraterModel);
+            sb.AppendLine("KraterAlias=" + KraterAlias);
+            sb.AppendLine("KraterArgs=" + KraterArgs);
             sb.AppendLine("# Gpu = auto (AMD GPU with the most memory) or a HIP device index 0, 1, ... (sets HIP_VISIBLE_DEVICES; llama.cpp Vulkan build: --device VulkanN of that GPU)");
             sb.AppendLine("Gpu=" + Gpu);
             sb.AppendLine("Host=" + Host);
@@ -579,6 +606,7 @@ namespace Tokenkessel
             sb.AppendLine("# falls back to the CPU when the VRAM is full), cpu (system RAM, no VRAM) or off");
             sb.AppendLine("Vision=" + Vision);
             sb.AppendLine("LlamaVision=" + LlamaVision);
+            sb.AppendLine("KraterVision=" + KraterVision);
             sb.AppendLine("# Default sampling when the client sends none (empty = server default)");
             sb.AppendLine("Temp=" + Temp);
             sb.AppendLine("TopP=" + TopP);
@@ -602,7 +630,42 @@ namespace Tokenkessel
         public string ApiUrl { get { return "http://" + Host + ":" + Port + "/v1"; } }
         public string BaseUrl { get { return "http://" + (Host == "0.0.0.0" ? "127.0.0.1" : Host) + ":" + Port; } }
 
-        public string BuildArgs() { return Llama ? BuildLlamaArgs() : BuildEngineArgs(); }
+        public string BuildArgs() { return Krater ? BuildKraterArgs() : Llama ? BuildLlamaArgs() : BuildEngineArgs(); }
+
+        // Folders of a Krater checkout, from <checkout>\bin\basalt.exe: its Python environment and the ROCm runtime with the
+        // hipBLASLt kernels (runtime\ in or next to the checkout, else the SDK that Krater's install.ps1 puts into .rocm\).
+        // null = not found.
+        public string KraterRoot { get { try { return Path.GetDirectoryName(Path.GetDirectoryName(KraterExe)) ?? ""; } catch { return ""; } } }
+        public string KraterPython { get { return Path.Combine(KraterRoot, @".venv\Scripts\python.exe"); } }
+        public string KraterRuntime()
+        {
+            string root = KraterRoot;
+            if (root.Length == 0) return null;
+            foreach (var d in new[] { Path.Combine(root, "runtime"), Path.Combine(Path.GetDirectoryName(root) ?? root, "runtime"),
+                                      Path.Combine(root, @".rocm\Lib\site-packages\_rocm_sdk_devel") })
+                if (Directory.Exists(d)) return d;
+            return null;
+        }
+
+        // Krater ("basalt serve", a Python server that starts the engine process): KV q8_0 = its int8 cache, q4_0 = nvfp4.
+        // The tray shows one GPU to HIP, so it is always --gpu 0. Without --lazy the model loads at once.
+        string BuildKraterArgs()
+        {
+            var a = new StringBuilder();
+            a.Append("serve --python ").Append(Quote(KraterPython))
+             .Append(" --model ").Append(Quote(ModelPath.Resolve(KraterModel, "basalt") ?? KraterModel)).Append(" --alias ").Append(Quote(KraterAlias))
+             .Append(" --host ").Append(Host).Append(" --port ").Append(Port).Append(" --gpu 0")
+             .Append(" --max-context ").Append(Ctx).Append(" --kv ").Append(Kv == "q8_0" ? "int8" : "nvfp4")
+             .Append(" --vision ").Append(KraterVision == "gpu" ? "dynamic" : KraterVision).Append(" --fit-max-tokens");
+            if (!Reasoning) a.Append(" --reasoning-effort none");
+            AppendOpt(a, "--temperature", Temp);
+            AppendOpt(a, "--top-p", TopP);
+            AppendOpt(a, "--top-k", TopK);
+            AppendOpt(a, "--min-p", MinP);
+            AppendOpt(a, "--presence-penalty", Presence);
+            if (!string.IsNullOrWhiteSpace(KraterArgs)) a.Append(' ').Append(KraterArgs.Trim());
+            return a.ToString();
+        }
 
         // llama-server (llama.cpp release from 2025-09 or later: "-fa on" syntax): all layers on the GPU, one slot with the
         // whole context (like the engine), quantized KV cache (needs flash attention), Jinja chat template, /metrics for
@@ -1263,10 +1326,17 @@ namespace Tokenkessel
         DateTime nextHintAt;
         public string ActiveModel { get; private set; }      // GGUF file the server was started with
         public string ActiveCmd { get; private set; }        // command line of the running server (incl. --device)
-        bool activeLlama;                                    // backend of the running server
+        int activeBackend;                                   // backend of the running server (index in Settings.Backends)
+        bool activeLlama { get { return activeBackend == 1; } }
         // Backend shown in the UI: the running server's, else the configured one.
-        public bool LlamaMode { get { return Pid > 0 ? activeLlama : Cfg.Llama; } }
-        public string Label { get { return Settings.BackendName(LlamaMode); } }
+        public int BackendMode { get { return Pid > 0 ? activeBackend : Cfg.BackendIndex; } }
+        public bool LlamaMode { get { return BackendMode == 1; } }
+        public bool KraterMode { get { return BackendMode == 2; } }
+        public string Label { get { return Settings.BackendName(BackendMode); } }
+        // Krater: basalt.exe (Pid) starts Python, which starts the engine process that holds the GPU and the model.
+        volatile int kraterEnginePid;
+        public int GpuPid { get { int pid = Pid, e = kraterEnginePid; return pid > 0 && activeBackend == 2 && e > 0 ? e : pid; } }
+        string kraterError; // last "error:" line while loading (UI thread)
         // llama.cpp has no per-request /metrics like the engine: requests come from its timing lines in the server output
         // (llReq etc. on the UI thread only; the prompt line is held under llLock until its "eval time" line arrives).
         readonly object llLock = new object();
@@ -1274,7 +1344,7 @@ namespace Tokenkessel
         long llPromptTok, llReq, llGen, llPrompt;
         public string LogFile { get { return Path.Combine(Cfg.RunDir, "server.log"); } }
         public int Pid { get { try { return proc != null && !proc.HasExited ? proc.Id : 0; } catch { return 0; } } }
-        public long ServerRamBytes { get { try { if (proc == null || proc.HasExited) return 0; proc.Refresh(); return proc.WorkingSet64; } catch { return 0; } } }
+        public long ServerRamBytes { get { try { if (GpuPid != Pid) using (var ep = Process.GetProcessById(GpuPid)) return ep.WorkingSet64; if (proc == null || proc.HasExited) return 0; proc.Refresh(); return proc.WorkingSet64; } catch { return 0; } } }
         // App icon (Tokenkessel.ico, embedded by build-tray.ps1) for windows; the tray keeps the coloured state icons.
         static Icon appIcon;
         public Icon WindowIcon
@@ -1355,8 +1425,9 @@ namespace Tokenkessel
             }
             menu.Items.Add(miMtp);
             miBackend = new ToolStripMenuItem("Backend");
-            miBackend.DropDownItems.Add(new ToolStripMenuItem(L.T("Qwen4 Engine (eigene HIP-Engine)", "Qwen4 Engine (own HIP engine)"), null, delegate { SetBackend(false); }));
-            miBackend.DropDownItems.Add(new ToolStripMenuItem(L.T("llama.cpp (llama-server, andere Modelle)", "llama.cpp (llama-server, other models)"), null, delegate { SetBackend(true); }));
+            miBackend.DropDownItems.Add(new ToolStripMenuItem(L.T("Qwen4 Engine (eigene HIP-Engine)", "Qwen4 Engine (own HIP engine)"), null, delegate { SetBackend("engine"); }));
+            miBackend.DropDownItems.Add(new ToolStripMenuItem(L.T("llama.cpp (llama-server, andere Modelle)", "llama.cpp (llama-server, other models)"), null, delegate { SetBackend("llama"); }));
+            miBackend.DropDownItems.Add(new ToolStripMenuItem(L.T("Krater (Test, eigenes Modellformat)", "Krater (experimental, own model format)"), null, delegate { SetBackend("krater"); }));
             menu.Items.Add(miBackend);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem(L.T("Einstellungen…", "Settings…"), null, delegate { ShowSettings(); }));
@@ -1392,8 +1463,13 @@ namespace Tokenkessel
                                       " (unpack a llama.cpp release from github.com/ggml-org/llama.cpp, Settings → Server program)") : ""));
                 return;
             }
+            if (Cfg.Krater && !File.Exists(Cfg.KraterPython))
+            {
+                Fail(L.T("Kraters Python-Umgebung fehlt: ", "Krater's Python environment is missing: ") + Cfg.KraterPython);
+                return;
+            }
             string modelErr; int modelCount;
-            string model = ModelPath.Resolve(Cfg.RunModel, out modelErr, out modelCount);
+            string model = ModelPath.Resolve(Cfg.RunModel, out modelErr, out modelCount, Cfg.ModelExt);
             if (model == null) { Fail(L.T("Modell nicht gefunden: ", "Model not found: ") + Cfg.RunModel + " (" + modelErr + ")"); return; }
 
             // GPU: list the HIP devices (child process, ~1 s) off the UI thread, then start on the UI thread.
@@ -1453,7 +1529,7 @@ namespace Tokenkessel
                 }
                 gpuTemp.PreferName = dev.Name;
             }
-            foreach (var name in new[] { "llama-server", "qwen4_hip_server" })
+            foreach (var name in new[] { "llama-server", "qwen4_hip_server", "basalt" })
             {
                 var others = Process.GetProcessesByName(name);
                 if (others.Length > 0)
@@ -1466,9 +1542,9 @@ namespace Tokenkessel
             UnloadOllamaModel();
 
             OpenLogWriter();
-            bool llama = Cfg.Llama;
+            bool llama = Cfg.Llama, krater = Cfg.Krater;
             Log("==== " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " Start " +
-                (llama ? "(llama.cpp" : "(MTP " + Cfg.Mtp) + ", ctx " + Cfg.Ctx + ", Port " + Cfg.Port + ")");
+                (krater ? "(Krater" : llama ? "(llama.cpp" : "(MTP " + Cfg.Mtp) + ", ctx " + Cfg.Ctx + ", Port " + Cfg.Port + ")");
             Log("[tray] model: " + model + (modelCount > 1 ? " (" + modelCount + " models in " + Cfg.RunModel + ", using the first)" : ""));
             Cfg.VisionForceCpu = llama && visionFallbackSig != null && visionFallbackSig == Cfg.SignatureNoForce();
             llamaVisionGpu = llama && Cfg.LlamaMmproj() != null && Cfg.LlamaVisionOnGpu;
@@ -1508,6 +1584,17 @@ namespace Tokenkessel
                     Log("[tray] PATH += " + rocm);
                 }
             }
+            if (krater)
+            {
+                psi.WorkingDirectory = Cfg.KraterRoot;
+                string rt = Cfg.KraterRuntime(), path = psi.EnvironmentVariables.ContainsKey("PATH") ? psi.EnvironmentVariables["PATH"] : "";
+                string dlls = rt == null ? "" : (Directory.Exists(Path.Combine(rt, "bin")) ? Path.Combine(rt, "bin") : rt) + ";";
+                psi.EnvironmentVariables["PATH"] = dlls + Path.GetDirectoryName(Cfg.KraterExe) + ";" + path;
+                if (rt != null) psi.EnvironmentVariables["ROCM_PATH"] = rt;
+                psi.EnvironmentVariables["PYTHONUTF8"] = "1";
+                psi.EnvironmentVariables["PYTHONUNBUFFERED"] = "1";
+                Log("[tray] ROCm runtime: " + (rt ?? "not found next to Krater, using PATH"));
+            }
             if (dev != null)
             {
                 psi.EnvironmentVariables["HIP_VISIBLE_DEVICES"] = dev.Index.ToString(CultureInfo.InvariantCulture);
@@ -1524,7 +1611,8 @@ namespace Tokenkessel
             ActiveGpu = dev;
             ActiveModel = model;
             ActiveCmd = Settings.Quote(Cfg.RunExe) + " " + args;
-            activeLlama = llama;
+            activeBackend = Cfg.BackendIndex;
+            kraterEnginePid = 0; kraterError = null;
             // llama.cpp reports no VRAM numbers: take the capacity from the HIP device (the engine's /metrics replace it).
             if (dev != null && dev.TotalBytes > 0) VramTotalGb = dev.TotalBytes / 1073741824.0;
             lock (llLock) { llPromptMs = double.NaN; llPromptTok = 0; }
@@ -1532,8 +1620,8 @@ namespace Tokenkessel
             try
             {
                 var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
-                p.OutputDataReceived += (s, e) => { if (e.Data != null) { Log(e.Data); if (llama) ParseLlamaLine(e.Data, p); } };
-                p.ErrorDataReceived += (s, e) => { if (e.Data != null) { Log("[stderr] " + e.Data); if (llama) ParseLlamaLine(e.Data, p); } };
+                p.OutputDataReceived += (s, e) => { if (e.Data != null) { Log(e.Data); if (llama) ParseLlamaLine(e.Data, p); else if (krater) ParseKraterLine(e.Data, p); } };
+                p.ErrorDataReceived += (s, e) => { if (e.Data != null) { Log("[stderr] " + e.Data); if (llama) ParseLlamaLine(e.Data, p); else if (krater) ParseKraterLine(e.Data, p); } };
                 p.Exited += OnServerExited;
                 p.Start();
                 p.BeginOutputReadLine();
@@ -1559,8 +1647,20 @@ namespace Tokenkessel
             var p = proc;
             if (p != null)
             {
+                // Krater: the children go on without basalt.exe, so end the whole tree.
+                var tree = activeBackend == 2 ? ProcTree.Descendants(Pid) : new List<int>();
                 try { if (!p.HasExited) { p.Kill(); p.WaitForExit(10000); } } catch { }
-                Log("[tray] server stopped");
+                foreach (int id in tree)
+                    try
+                    {
+                        using (var c = Process.GetProcessById(id))
+                        {
+                            try { c.Kill(); } catch { } // already ending
+                            c.WaitForExit(10000);       // freeing ~20 GB takes a moment; a restart needs the GPU empty
+                        }
+                    }
+                    catch { } // already gone
+                Log("[tray] server stopped" + (tree.Count > 0 ? " (+ " + tree.Count + " child processes)" : ""));
             }
             proc = null;
             Health = null; Metrics = null;
@@ -1593,7 +1693,7 @@ namespace Tokenkessel
                                       Path.Combine(Cfg.Root, @"engine-hip\windows\dist-files\benchmark.ps1") })
                 if (script == null && File.Exists(c)) script = c;
             if (script == null) { MessageBox.Show(L.T("benchmark.ps1 nicht gefunden.", "benchmark.ps1 not found."), title, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-            if (LlamaMode)
+            if (BackendMode != 0)
             {
                 MessageBox.Show(L.T("Selbsttest und Benchmark gibt es nur für die Qwen4 Engine (Backend im Tray-Menü umstellen).",
                                     "Self-test and benchmark are only available for the Qwen4 engine (switch the backend in the tray menu)."),
@@ -1663,7 +1763,7 @@ namespace Tokenkessel
                         string hint = null;
                         double sp;
                         if (m != null && m.TryGetValue("qwen4_vram_spill_mib", out sp) && sp >= SpillWarnMiB && DateTime.Now >= nextHintAt)
-                            hint = BuildVramHint(sp, pid);
+                            hint = BuildVramHint(sp, GpuPid);
                         BeginInvokeUi(delegate { OnMetrics(m, hint); });
                     }
                 }
@@ -1675,12 +1775,14 @@ namespace Tokenkessel
         void SampleGpu(int pid)
         {
             if (Interlocked.CompareExchange(ref gpuBusy, 1, 0) != 0) return;
+            bool krater = pid > 0 && activeBackend == 2;
             Task.Run(() =>
             {
                 GpuReading r = null;
                 try
                 {
-                    r = gpu.Read(pid);
+                    if (krater) kraterEnginePid = ProcTree.Largest(ProcTree.Descendants(pid), "basalt");
+                    r = gpu.Read(krater && kraterEnginePid > 0 ? kraterEnginePid : pid);
                     r.TempC = gpuTemp.Read(gpu.Luid);
                     // No server seen yet: chart the selected GPU's other processes (adapter found by name).
                     if (gpu.Luid == null && gpuTemp.OpenLuid != null) gpu.Luid = gpuTemp.OpenLuid;
@@ -1735,19 +1837,23 @@ namespace Tokenkessel
             var s = new Sample { T = now, GpuSrv = r.ServerPct, GpuOther = r.OtherPct, VramSrv = r.ServerGb, VramOther = r.OtherGb, TempC = r.TempC };
             if (pid > 0 && pid == Pid)
             {
+                int work = GpuPid; // the process that does the work (Krater: the engine below basalt.exe and Python)
+                Process wp = null;
                 try
                 {
-                    proc.Refresh();
-                    var cpu = proc.TotalProcessorTime;
-                    if (lastCpuPid == pid)
+                    wp = work == pid ? proc : Process.GetProcessById(work);
+                    wp.Refresh();
+                    var cpu = wp.TotalProcessorTime;
+                    if (lastCpuPid == work)
                     {
                         double dt = (now - lastCpuAt).TotalSeconds;
                         if (dt > 0.2) s.Cpu = 100.0 * (cpu - lastCpu).TotalSeconds / dt / Environment.ProcessorCount;
                     }
-                    lastCpu = cpu; lastCpuAt = now; lastCpuPid = pid;
-                    s.RamGb = proc.WorkingSet64 / 1073741824.0;
+                    lastCpu = cpu; lastCpuAt = now; lastCpuPid = work;
+                    s.RamGb = wp.WorkingSet64 / 1073741824.0;
                 }
                 catch { }
+                finally { if (wp != null && !ReferenceEquals(wp, proc)) wp.Dispose(); }
             }
             Hist.Add(s);
             UpdateIcon();
@@ -1761,12 +1867,28 @@ namespace Tokenkessel
             if (h != null && h.ContainsKey("status") && (h["status"] as string) == "ok")
             {
                 Health = h;
+                // Krater answers before the model is loaded ("loaded": false).
+                if (activeBackend == 2 && State == ServerState.Starting && !(h.ContainsKey("loaded") && h["loaded"] is bool && (bool)h["loaded"]))
+                {
+                    // It stays up without a model when loading failed: report that instead of loading forever.
+                    if (kraterError != null && h.ContainsKey("loading") && h["loading"] is bool && !(bool)h["loading"])
+                    {
+                        string why = kraterError;
+                        StopServer(true);
+                        Fail(L.T("Krater konnte das Modell nicht laden: ", "Krater could not load the model: ") + why);
+                    }
+                    return;
+                }
                 if (State == ServerState.Starting)
                 {
                     LoadSeconds = (DateTime.Now - StartedAt).TotalSeconds;
+                    // Children started before basalt.exe joined the tray's job object: add them, so that they end with the tray too.
+                    if (activeBackend == 2)
+                        foreach (int id in ProcTree.Descendants(Pid))
+                            try { using (var c = Process.GetProcessById(id)) Native.KillWithTray(c); } catch { }
                     ReadyAt = DateTime.Now;
                     SetState(ServerState.Ready, "");
-                    icon.ShowBalloonTip(3000, LlamaMode ? L.T("llama.cpp bereit", "llama.cpp ready") : L.T("Qwen4 Engine bereit", "Qwen4 Engine ready"),
+                    icon.ShowBalloonTip(3000, Settings.BackendTitle(BackendMode) + L.T(" bereit", " ready"),
                         "API: " + Cfg.ApiUrl + L.T("  (geladen in ", "  (loaded in ") + LoadSeconds.ToString("0") + " s)", ToolTipIcon.Info);
                 }
             }
@@ -1781,9 +1903,9 @@ namespace Tokenkessel
                 return;
             }
             healthFails = 0;
-            if (activeLlama)
+            if (activeBackend != 0)
             {
-                // llama-server: only liveness from /metrics; totals come from its timing lines (ParseLlamaLine). Stored
+                // llama-server, Krater: only liveness from /metrics; totals come from their log lines (ParseLlamaLine, ParseKraterLine). Stored
                 // under the engine's names so tiles and details show them.
                 m["qwen4_requests_total"] = llReq;
                 m["qwen4_tokens_generated_total"] = llGen;
@@ -1872,6 +1994,39 @@ namespace Tokenkessel
             }
         }
 
+        // Krater prints one line per finished request (serve/service.py done_line); pp = prompt tokens / of them cached:
+        //   [server] s1 done  pp=25536/0c 3.6s 7160t/s  tg=400 283.9t/s acc=47% dl=2.4  ttft=0.1s  end=length
+        // The prompt rate is only there from 512 new tokens on, else it follows from the time (rounded to 0.1 s, so rough).
+        static readonly System.Text.RegularExpressions.Regex RxKrater = new System.Text.RegularExpressions.Regex(
+            @"^\[server\] s\S* done\s+pp=(\d+)/(\d+)c(?: ([0-9.]+)s)?(?: ([0-9.]+)t/s)?\s+tg=(\d+)(?: ([0-9.]+)t/s)?(?: acc=(\d+)%)?");
+
+        // Runs on the process reader threads.
+        void ParseKraterLine(string line, Process src)
+        {
+            int err = line.IndexOf("[server] error: ", StringComparison.Ordinal);
+            if (err >= 0)
+            {
+                string why = line.Substring(err + 16);
+                BeginInvokeUi(delegate { if (ReferenceEquals(src, proc) && State == ServerState.Starting) kraterError = why; });
+                return;
+            }
+            var m = RxKrater.Match(line);
+            if (!m.Success) return;
+            Func<int, double> num = g =>
+            {
+                double v;
+                return m.Groups[g].Success && double.TryParse(m.Groups[g].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out v) ? v : double.NaN;
+            };
+            double secs = num(3), rate = num(4), dec = num(6);
+            long prompt = Math.Max(0, (long)(num(1) - num(2)));
+            var r = new ReqPoint
+            {
+                T = DateTime.Now, Decode = double.IsNaN(dec) ? 0 : dec, Acc = num(7) / 100, Gen = (long)num(5), Prompt = prompt, Count = 1,
+                Prefill = !double.IsNaN(rate) ? rate : secs > 0 ? prompt / secs : 0
+            };
+            BeginInvokeUi(delegate { OnLlamaRequest(r, src); });
+        }
+
         void OnLlamaRequest(ReqPoint r, Process src)
         {
             if (!ReferenceEquals(src, proc)) return; // an old, already replaced process
@@ -1906,7 +2061,7 @@ namespace Tokenkessel
             }
             if (hint != null) nextHintAt = DateTime.Now.AddSeconds(30);
             if (++spillHits < 3) return;
-            if (hint != null || VramHint == null) VramHint = hint ?? BuildVramHint(spill, Pid);
+            if (hint != null || VramHint == null) VramHint = hint ?? BuildVramHint(spill, GpuPid);
             if (spillWarned) return;
             spillWarned = true;
             Log("[tray] WARNING: " + VramHint.Replace(Environment.NewLine, " "));
@@ -2057,7 +2212,7 @@ namespace Tokenkessel
         {
             Log("[tray] ERROR: " + msg);
             SetState(ServerState.Error, msg);
-            icon.ShowBalloonTip(5000, LlamaMode ? "llama.cpp" : "Qwen4 Engine", msg, ToolTipIcon.Error);
+            icon.ShowBalloonTip(5000, Settings.BackendTitle(BackendMode), msg, ToolTipIcon.Error);
         }
 
         void UpdateTooltip()
@@ -2086,9 +2241,9 @@ namespace Tokenkessel
             miStop.Enabled = running;
             miRestart.Enabled = running;
             for (int i = 0; i < miMtp.DropDownItems.Count; i++) ((ToolStripMenuItem)miMtp.DropDownItems[i]).Checked = i == Cfg.Mtp;
-            miMtp.Enabled = !Cfg.Llama; // MTP exists only in the Qwen4 engine
-            ((ToolStripMenuItem)miBackend.DropDownItems[0]).Checked = !Cfg.Llama;
-            ((ToolStripMenuItem)miBackend.DropDownItems[1]).Checked = Cfg.Llama;
+            miMtp.Enabled = Cfg.BackendIndex == 0; // MTP exists only in the Qwen4 engine
+            for (int i = 0; i < miBackend.DropDownItems.Count; i++) ((ToolStripMenuItem)miBackend.DropDownItems[i]).Checked = i == Cfg.BackendIndex;
+            miBackend.DropDownItems[2].Visible = Cfg.Krater || File.Exists(Cfg.KraterExe); // not in the package: only when it is set up
             miBackend.Text = L.T("Backend: ", "Backend: ") + Cfg.BackendLabel;
             foreach (ToolStripMenuItem it in miLang.DropDownItems) it.Checked = (string)it.Tag == (Cfg.Language == "de" || Cfg.Language == "en" ? Cfg.Language : "auto");
             miAutoload.Checked = Cfg.AutoStartServer;
@@ -2203,12 +2358,12 @@ namespace Tokenkessel
             UpdateMini();
         }
 
-        // Switches between the Qwen4 engine and llama.cpp; a running server is restarted with the other backend
+        // Switches between the backends (Settings.Backends); a running server is restarted with the other backend
         // (only one server fits into VRAM).
-        public void SetBackend(bool llama)
+        public void SetBackend(string backend)
         {
-            if (llama == Cfg.Llama) return;
-            Cfg.Backend = llama ? "llama" : "engine";
+            if (backend == Cfg.Backend) return;
+            Cfg.Backend = backend;
             Cfg.Save();
             if (settingsForm != null && !settingsForm.IsDisposed) settingsForm.Close();
             if (statusForm != null && !statusForm.IsDisposed) statusForm.RefreshView();
@@ -3137,7 +3292,7 @@ namespace Tokenkessel
             {
                 case ServerState.Ready:
                     detail = c.ApiUrl + "  ·  " + c.RunAlias +
-                             (ctx.LlamaMode ? "  ·  llama.cpp" : "  ·  MTP " + (c.Mtp == 0 ? L.T("aus", "off") : c.Mtp.ToString())) +
+                             (ctx.BackendMode != 0 ? "  ·  " + ctx.Label : "  ·  MTP " + (c.Mtp == 0 ? L.T("aus", "off") : c.Mtp.ToString())) +
                              "  ·  " + (c.Ctx % 1024 == 0 ? (c.Ctx / 1024) + "K" : c.Ctx.ToString("N0", Ui.Cul)) + L.T(" Kontext", " context");
                     break;
                 case ServerState.Starting: detail = ctx.StateText + "   ·   " + c.ApiUrl; break;
@@ -3445,8 +3600,8 @@ namespace Tokenkessel
                 if (r.Count > 1) sb.Append(L.T("  (" + r.Count + " Anfragen, Werte der letzten)", "  (" + r.Count + " requests, values of the last)"));
                 sb.Append(L.T("\nAusgabe:  ", "\nOutput:  ")).Append(r.Decode.ToString("N1", cu)).Append(" tok/s");
                 sb.Append("\nPrompt:  ").Append(r.Prefill.ToString("N0", cu)).Append(" tok/s");
-                if (!double.IsNaN(r.Acc) && (ctx.LlamaMode || ctx.Cfg.Mtp > 0))
-                    sb.Append(ctx.LlamaMode ? L.T("\nDraft-Treffer:  ", "\nDraft acceptance:  ") : L.T("\nMTP-Treffer:  ", "\nMTP acceptance:  "))
+                if (!double.IsNaN(r.Acc) && (ctx.BackendMode != 0 || ctx.Cfg.Mtp > 0))
+                    sb.Append(ctx.BackendMode != 0 ? L.T("\nDraft-Treffer:  ", "\nDraft acceptance:  ") : L.T("\nMTP-Treffer:  ", "\nMTP acceptance:  "))
                       .Append((r.Acc * 100).ToString("N0", cu)).Append(" %");
                 sb.Append(L.T("\nTokens:  " + r.Gen.ToString("N0", cu) + " generiert, " + r.Prompt.ToString("N0", cu) + " Prompt",
                               "\nTokens:  " + r.Gen.ToString("N0", cu) + " generated, " + r.Prompt.ToString("N0", cu) + " prompt"));
@@ -3526,14 +3681,15 @@ namespace Tokenkessel
             tPrompt.Unit = "tok/s";
             tPrompt.Sub = lr != null ? "Tokens: " + lr.Prompt.ToString("N0", cu) + L.T(" rein · ", " in · ") + lr.Gen.ToString("N0", cu) + L.T(" raus", " out")
                         : L.T("letzte Anfrage", "last request");
-            bool llama = ctx.LlamaMode;
-            tMtp.Caption = llama ? L.T("Draft-Trefferquote", "Draft acceptance") : L.T("MTP-Trefferquote", "MTP acceptance");
-            if (llama)
+            bool other = ctx.BackendMode != 0; // llama.cpp or Krater
+            tMtp.Caption = other ? L.T("Draft-Trefferquote", "Draft acceptance") : L.T("MTP-Trefferquote", "MTP acceptance");
+            if (other)
             {
                 bool hasAcc = lr != null && !double.IsNaN(acc);
                 tMtp.Value = hasAcc ? (acc * 100).ToString("N0", cu) : "–";
                 tMtp.Unit = hasAcc ? "%" : "";
-                tMtp.Sub = hasAcc ? "llama.cpp" + (avgN > 1 && !double.IsNaN(avgAcc) ? " · Ø " + (avgAcc * 100).ToString("N0", cu) + L.T(" % (letzte ", " % (last ") + avgN + ")" : "")
+                tMtp.Sub = hasAcc ? ctx.Label + (avgN > 1 && !double.IsNaN(avgAcc) ? " · Ø " + (avgAcc * 100).ToString("N0", cu) + L.T(" % (letzte ", " % (last ") + avgN + ")" : "")
+                         : ctx.KraterMode ? L.T("noch keine Anfrage", "no request yet")
                          : L.T("kein Draft-Modell (-md in den Zusatzargumenten)", "no draft model (-md in the extra arguments)");
             }
             else if (c.Mtp == 0) { tMtp.Value = L.T("aus", "off"); tMtp.Unit = ""; tMtp.Sub = L.T("MTP deaktiviert", "MTP disabled"); }
@@ -3590,22 +3746,23 @@ namespace Tokenkessel
             string st = ctx.StateText;
             Set("state", word + (string.IsNullOrEmpty(st) ? "" : " – " + st));
             values["state"].ForeColor = col;
-            bool llama = ctx.LlamaMode;
-            Set("backend", llama ? L.T("llama.cpp (llama-server)", "llama.cpp (llama-server)") : L.T("Qwen4 Engine (qwen4_hip_server)", "Qwen4 Engine (qwen4_hip_server)"));
+            bool llama = ctx.LlamaMode, krater = ctx.KraterMode, other = llama || krater;
+            Set("backend", krater ? "Krater (basalt.exe)" : llama ? L.T("llama.cpp (llama-server)", "llama.cpp (llama-server)") : L.T("Qwen4 Engine (qwen4_hip_server)", "Qwen4 Engine (qwen4_hip_server)"));
             Set("api", c.ApiUrl + L.T("   (Modell-ID: ", "   (model id: ") + c.RunAlias + ")");
-            string mf = ctx.Pid > 0 && ctx.ActiveModel != null ? ctx.ActiveModel : ModelPath.Resolve(c.RunModel);
+            string mf = ctx.Pid > 0 && ctx.ActiveModel != null ? ctx.ActiveModel : ModelPath.Resolve(c.RunModel, c.ModelExt);
             Set("model", mf == null ? c.RunModel + L.T("  (kein Modell gefunden)", "  (no model found)")
                        : string.Equals(mf, c.RunModel, StringComparison.OrdinalIgnoreCase) ? mf : c.RunModel + "  →  " + Path.GetFileName(mf));
             Set("exe", c.RunExe);
             Set("ctx", c.Ctx.ToString("N0", cu) + L.T(" Tokens / ", " tokens / ") + c.Kv);
-            Set("mtp", llama ? L.T("– (nur Qwen4 Engine; llama.cpp: Draft-Modell per -md in den Zusatzargumenten)",
+            Set("mtp", krater ? L.T("– (Krater: eigener DFlash-Drafter im Modellpaket)", "– (Krater: its own DFlash drafter in the model pack)")
+                : llama ? L.T("– (nur Qwen4 Engine; llama.cpp: Draft-Modell per -md in den Zusatzargumenten)",
                                    "– (Qwen4 engine only; llama.cpp: draft model via -md in the extra arguments)")
                 : c.Mtp == 0 ? L.T("aus", "off")
                 : L.T(c.Mtp + " Draft-Token(s)" + (c.Mtp == 1 ? " (empfohlen)" : "") + ", Draft-Vokabular ",
                       c.Mtp + " draft token(s)" + (c.Mtp == 1 ? " (recommended)" : "") + ", draft vocabulary ") + c.DraftVocab.ToString("N0", cu));
             Set("reasoning", (c.Reasoning ? L.T("standardmäßig an", "on by default") : L.T("standardmäßig aus", "off by default")) +
-                             (llama ? "" : c.ReasoningPreserve ? L.T(", frühere Turns behalten", ", earlier turns kept") : L.T(", nur aktueller Turn", ", current turn only")));
-            Set("vision", VisionText(c, llama, pid));
+                             (other ? "" : c.ReasoningPreserve ? L.T(", frühere Turns behalten", ", earlier turns kept") : L.T(", nur aktueller Turn", ", current turn only")));
+            Set("vision", krater ? KraterVisionText(c) : VisionText(c, llama, pid));
             Set("pid", pid > 0 ? pid + " / " + Ui.Dur(DateTime.Now - ctx.StartedAt) : "–");
             Set("load", ctx.LoadSeconds > 0 ? ctx.LoadSeconds.ToString("0") + " s" : (ctx.State == ServerState.Starting ? L.T("läuft…", "running…") : "–"));
             double used = ctx.Metric("qwen4_vram_used_mib"), free = ctx.Metric("qwen4_vram_free_mib");
@@ -3635,14 +3792,20 @@ namespace Tokenkessel
             Set("prompt", Ui.N(pr, "N0"));
             Set("kvreuse", CacheText(pr));
             Set("draftx", DraftExtraText(gen));
-            string accName = llama ? L.T("Draft-Treffer", "draft acceptance") : L.T("MTP-Treffer", "MTP acceptance");
-            string mtpLast = lr != null && !double.IsNaN(lr.Acc) && (llama || c.Mtp > 0) ? string.Format(cu, " · {0} {1:N0} %", accName, lr.Acc * 100) : "";
+            string accName = other ? L.T("Draft-Treffer", "draft acceptance") : L.T("MTP-Treffer", "MTP acceptance");
+            string mtpLast = lr != null && !double.IsNaN(lr.Acc) && (other || c.Mtp > 0) ? string.Format(cu, " · {0} {1:N0} %", accName, lr.Acc * 100) : "";
             Set("last", lr == null ? "–" : string.Format(cu, L.T("{0:HH:mm:ss} ({1}): {2:N1} tok/s Ausgabe · {3:N0} tok/s Prompt{4} · {5:N0} + {6:N0} Tokens",
                                                                  "{0:HH:mm:ss} ({1}): {2:N1} tok/s output · {3:N0} tok/s prompt{4} · {5:N0} + {6:N0} tokens"),
                 lr.T, Ui.Ago(lr.T), lr.Decode, lr.Prefill, mtpLast, lr.Prompt, lr.Gen));
-            string mtpAvg = !double.IsNaN(avgAcc) && (llama || c.Mtp > 0) ? string.Format(cu, " · {0} {1:N0} %", accName, avgAcc * 100) : "";
+            string mtpAvg = !double.IsNaN(avgAcc) && (other || c.Mtp > 0) ? string.Format(cu, " · {0} {1:N0} %", accName, avgAcc * 100) : "";
             Set("avg", avgN == 0 ? "–" : string.Format(cu, L.T("{0:N1} tok/s Ausgabe{1} ({2} Anfragen)", "{0:N1} tok/s output{1} ({2} requests)"), avgDec, mtpAvg, avgN));
             Set("cmd", ctx.ActiveCmd ?? Settings.Quote(c.RunExe) + " " + c.BuildArgs());
+        }
+
+        static string KraterVisionText(Settings c)
+        {
+            return c.KraterVision == "off" ? L.T("aus", "off") : c.KraterVision == "cpu" ? L.T("CPU (RAM)", "CPU (RAM)")
+                 : L.T("GPU (VRAM), wird nur für Bilder geladen", "GPU (VRAM), loaded only for images");
         }
 
         // Image input: where the encoder runs (engine: /metrics qwen4_vision_device 0 off / 1 CPU / 2 GPU).
@@ -3682,6 +3845,8 @@ namespace Tokenkessel
         string CacheText(double promptTotal)
         {
             var cu = Ui.Cul;
+            if (ctx.KraterMode) return L.T("– (nur Qwen4 Engine; Krater nutzt seinen Cache selbst, die „Prompt-Tokens“ zählen nur neu verarbeitete)",
+                                           "– (Qwen4 engine only; Krater reuses its cache itself, \"prompt tokens\" count only newly processed ones)");
             if (ctx.LlamaMode) return L.T("– (nur Qwen4 Engine; llama.cpp nutzt den Cache selbst, die „Prompt-Tokens“ zählen nur neu verarbeitete)",
                                          "– (Qwen4 engine only; llama.cpp reuses its cache itself, \"prompt tokens\" count only newly processed ones)");
             double reused = ctx.Metric("qwen4_prompt_tokens_reused_total");
@@ -3720,7 +3885,7 @@ namespace Tokenkessel
         string DraftExtraText(double genTotal)
         {
             var cu = Ui.Cul;
-            if (ctx.LlamaMode) return L.T("– (nur Qwen4 Engine)", "– (Qwen4 engine only)");
+            if (ctx.BackendMode != 0) return L.T("– (nur Qwen4 Engine)", "– (Qwen4 engine only)");
             if (ctx.Cfg.Mtp == 0) return L.T("– (MTP aus)", "– (MTP off)");
             double xa = ctx.Metric("qwen4_draft_extra_accepted_total"), xp = ctx.Metric("qwen4_draft_extra_proposed_total");
             if (ctx.Metrics == null) return "–";
@@ -3983,11 +4148,11 @@ namespace Tokenkessel
         readonly ComboBox cbVision;
         readonly Label lbVisionHint;
         static readonly string[] VisionModes = { "gpu", "cpu", "off" };
-        readonly int[] perVision = new int[2];
+        readonly int[] perVision = new int[3];
         readonly Label lbErr, lbModelHint, lbGpuHint, lbExeHint, lbExtraHint;
         // Program, model, model ID and extra arguments of each backend: the text boxes show the selected backend's values,
-        // the other backend's are kept here (index 0 = engine, 1 = llama.cpp).
-        readonly string[][] perBackend = { new string[4], new string[4] };
+        // the other backends' are kept here (index as in Settings.Backends: 0 = engine, 1 = llama.cpp, 2 = Krater).
+        readonly string[][] perBackend = { new string[4], new string[4], new string[4] };
         int shownBackend = -1;
         bool switching;
         string gpuErr;
@@ -4025,10 +4190,11 @@ namespace Tokenkessel
 
             Section(Lg, L.T("Server & Modell", "Server & model"));
             cbBackend = Cb(new[] { L.T("Qwen4 Engine (eigene HIP-Engine)", "Qwen4 Engine (own HIP engine)"),
-                                   L.T("llama.cpp (llama-server)", "llama.cpp (llama-server)") }, false);
+                                   L.T("llama.cpp (llama-server)", "llama.cpp (llama-server)"),
+                                   L.T("Krater (Test)", "Krater (experimental)") }, false);
             cbBackend.Width = Ui.D(330);
-            Row(Lg, "Backend", cbBackend, null, L.T("Qwen4 Engine: nur Qwen4-35B-A3B UD-IQ4_XS, am schnellsten · llama.cpp: jedes GGUF, das llama.cpp kann (z. B. Glimmer). Jedes Backend merkt sich Programm, Modell, Modell-ID und Zusatzargumente.",
-                                                    "Qwen4 Engine: Qwen4-35B-A3B UD-IQ4_XS only, fastest · llama.cpp: any GGUF llama.cpp supports (e.g. Glimmer). Each backend keeps its own program, model, model ID and extra arguments."));
+            Row(Lg, "Backend", cbBackend, null, L.T("Qwen4 Engine: nur Qwen4-35B-A3B UD-IQ4_XS · llama.cpp: jedes GGUF, das llama.cpp kann (z. B. Glimmer) · Krater: *.basalt-Pakete, zum Testen, nicht im Paket enthalten. Jedes Backend merkt sich Programm, Modell, Modell-ID und Zusatzargumente.",
+                                                    "Qwen4 Engine: Qwen4-35B-A3B UD-IQ4_XS only · llama.cpp: any GGUF llama.cpp supports (e.g. Glimmer) · Krater: *.basalt packs, experimental, not included. Each backend keeps its own program, model, model ID and extra arguments."));
             tbExe = Tb(); lbExeHint = Row(Lg, L.T("Server-Programm", "Server program"), tbExe, Browse(tbExe, L.T("Server-Programm (*.exe)|*.exe", "Server program (*.exe)|*.exe")), "–");
             lbExeHint.MaximumSize = new Size(Ui.D(330), 0);
             tbModel = Tb();
@@ -4282,6 +4448,21 @@ namespace Tokenkessel
             var b = new FlatBtn("…") { MinimumSize = new Size(Ui.D(36), Ui.D(28)), Anchor = AnchorStyles.Left, Margin = new Padding(Ui.D(2), Ui.D(2), 0, Ui.D(2)) };
             b.Click += delegate
             {
+                if (KraterSelected) // one folder usually holds several packs: choose the file
+                {
+                    using (var fd = new OpenFileDialog { Filter = L.T("Krater-Modell (*.basalt)|*.basalt", "Krater model (*.basalt)|*.basalt") })
+                    {
+                        try
+                        {
+                            string cur = target.Text.Trim().Trim('"');
+                            if (File.Exists(cur)) cur = Path.GetDirectoryName(cur);
+                            if (Directory.Exists(cur)) fd.InitialDirectory = cur;
+                        }
+                        catch { }
+                        if (fd.ShowDialog(this) == DialogResult.OK) target.Text = fd.FileName;
+                    }
+                    return;
+                }
                 using (var dlg = new FolderBrowserDialog
                 {
                     Description = L.T("Ordner mit dem GGUF-Modell wählen (Unterordner werden durchsucht)",
@@ -4324,6 +4505,7 @@ namespace Tokenkessel
         static decimal Clamp(NumericUpDown n, int v) { return Math.Max(n.Minimum, Math.Min(n.Maximum, v)); }
 
         bool LlamaSelected { get { return cbBackend.SelectedIndex == 1; } }
+        bool KraterSelected { get { return cbBackend.SelectedIndex == 2; } }
 
         void UpdateGpuHint()
         {
@@ -4341,7 +4523,7 @@ namespace Tokenkessel
                       "Automatic = supported AMD GPU (gfx1100) with the most memory, eGPU or built-in; sets HIP_VISIBLE_DEVICES");
         }
 
-        // Shows backend b (0 = engine, 1 = llama.cpp): keeps the text boxes of the previous one, loads b's values and
+        // Shows backend b (index in Settings.Backends): keeps the text boxes of the previous one, loads b's values and
         // enables only the options b understands.
         void ShowBackend(int b)
         {
@@ -4356,18 +4538,26 @@ namespace Tokenkessel
             tbExe.Text = perBackend[b][0]; tbModel.Text = perBackend[b][1]; tbAlias.Text = perBackend[b][2]; tbExtra.Text = perBackend[b][3];
             cbVision.SelectedIndex = perVision[b];
             switching = false;
-            bool llama = b == 1;
-            lbVisionHint.Text = llama
+            bool llama = b == 1, krater = b == 2;
+            lbVisionHint.Text = krater
+                ? L.T("Der Bild-Encoder steckt im Modellpaket. GPU: wird nur für Bilder in den VRAM geladen", "The image encoder is part of the model pack. GPU: loaded into VRAM only for images")
+                : llama
                 ? L.T("mmproj-*.gguf neben dem Modell. GPU: schneller (Glimmer ~3 s statt ~9 s pro Bild), braucht ~1,8 GB VRAM; ist der VRAM nach dem Laden voll, startet der Tray llama.cpp mit dem Encoder auf der CPU neu",
                       "mmproj-*.gguf next to the model. GPU: faster (Glimmer ~3 s instead of ~9 s per image), needs ~1.8 GB VRAM; if the VRAM is full after loading, the tray restarts llama.cpp with the encoder on the CPU")
                 : L.T("mmproj-*.gguf neben dem Modell. GPU: schneller, braucht ~1,2 GB VRAM und nur, was nach dem Laden der Engine frei ist (bei 128K + q8_0 reicht es nicht, dann die CPU, ~1 s pro Bild)",
                       "mmproj-*.gguf next to the model. GPU: faster, needs ~1.2 GB VRAM and uses only what is free after the engine has loaded (not enough at 128K + q8_0, then the CPU, ~1 s per image)");
-            foreach (Control c in new Control[] { cbMtp, nuDraft, nuMargin, ckPreserve }) c.Enabled = !llama;
-            lbExeHint.Text = llama
+            foreach (Control c in new Control[] { cbMtp, nuDraft, nuMargin, ckPreserve }) c.Enabled = b == 0;
+            lbExeHint.Text = krater
+                ? L.T("bin\\basalt.exe in einem Krater-Ordner (github.com/syntstar/krater) mit .venv\\ und ROCm-Runtime (runtime\\ oder .rocm\\)",
+                      "bin\\basalt.exe in a Krater folder (github.com/syntstar/krater) with .venv\\ and the ROCm runtime (runtime\\ or .rocm\\)")
+                : llama
                 ? L.T("llama-server.exe aus einem llama.cpp-Release (github.com/ggml-org/llama.cpp: win-hip-radeon oder win-vulkan, komplett entpacken). Neue Modelle wie Glimmer brauchen ein aktuelles Release.",
                       "llama-server.exe from a llama.cpp release (github.com/ggml-org/llama.cpp: win-hip-radeon or win-vulkan, unpack all files). New models like Glimmer need a recent release.")
                 : L.T("qwen4_hip_server.exe", "qwen4_hip_server.exe");
-            lbExtraHint.Text = llama
+            lbExtraHint.Text = krater
+                ? L.T("werden unverändert an „basalt serve“ angehängt; --resident-experts und --ple-io nur bei Qwen4, für Glimmer entfernen",
+                      "appended unchanged to \"basalt serve\"; --resident-experts and --ple-io only for Qwen4, remove them for Glimmer")
+                : llama
                 ? L.T("werden unverändert an llama-server angehängt, z. B. -md <Draft-Modell.gguf> (spekulatives Decoding) oder --mmproj <mmproj.gguf> (Bilder, braucht mehr VRAM)",
                       "appended unchanged to llama-server, e.g. -md <draft model.gguf> (speculative decoding) or --mmproj <mmproj.gguf> (images, needs more VRAM)")
                 : L.T("werden unverändert an qwen4_hip_server angehängt", "appended unchanged to qwen4_hip_server");
@@ -4385,6 +4575,7 @@ namespace Tokenkessel
         {
             perBackend[0] = new[] { s.ServerExe, s.Model, s.Alias, s.ExtraArgs };
             perBackend[1] = new[] { s.LlamaExe, s.LlamaModel, s.LlamaAlias, s.LlamaArgs };
+            perBackend[2] = new[] { s.KraterExe, s.KraterModel, s.KraterAlias, s.KraterArgs };
             shownBackend = -1;
             tbHost.Text = s.Host;
             FillGpu(s.Gpu);
@@ -4397,6 +4588,7 @@ namespace Tokenkessel
             ckReason.Checked = s.Reasoning; ckPreserve.Checked = s.ReasoningPreserve;
             perVision[0] = Math.Max(0, Array.IndexOf(VisionModes, Settings.VisMode(s.Vision)));
             perVision[1] = Math.Max(0, Array.IndexOf(VisionModes, Settings.VisMode(s.LlamaVision)));
+            perVision[2] = Math.Max(0, Array.IndexOf(VisionModes, Settings.VisMode(s.KraterVision)));
             tbTemp.Text = s.Temp; tbTopP.Text = s.TopP; tbTopK.Text = s.TopK; tbMinP.Text = s.MinP; tbPres.Text = s.Presence;
             ckAutoload.Checked = s.AutoStartServer; ckWinStart.Checked = winStart; ckMini.Checked = s.ShowMini;
             nuOpacity.Value = Clamp(nuOpacity, s.MiniOpacity);
@@ -4405,7 +4597,7 @@ namespace Tokenkessel
             int li = Array.IndexOf(Languages, s.Language);
             cbLang.SelectedIndex = li < 0 ? 0 : li;
             tbOllama.Text = s.OllamaModel;
-            int bi = s.Llama ? 1 : 0;
+            int bi = s.BackendIndex;
             cbBackend.SelectedIndex = bi;               // calls ShowBackend through the event, but not in the constructor
             if (shownBackend != bi) ShowBackend(bi);    // (handler not attached yet) or if the index did not change
         }
@@ -4414,20 +4606,17 @@ namespace Tokenkessel
         {
             err = null;
             var s = ctx.Cfg.Clone();
-            bool llama = LlamaSelected;
-            s.Backend = llama ? "llama" : "engine";
-            var other = perBackend[llama ? 0 : 1];
-            string exe = tbExe.Text.Trim().Trim('"'), model = tbModel.Text.Trim().Trim('"'), alias = tbAlias.Text.Trim(), extra = tbExtra.Text.Trim();
-            if (llama)
+            int b = Math.Max(0, cbBackend.SelectedIndex);
+            s.Backend = Settings.Backends[b];
+            var v4 = new string[3][]; // program, model, model ID, extra arguments of every backend
+            for (int i = 0; i < 3; i++)
             {
-                s.LlamaExe = exe; s.LlamaModel = model; s.LlamaAlias = alias; s.LlamaArgs = extra;
-                s.ServerExe = other[0].Trim().Trim('"'); s.Model = other[1].Trim().Trim('"'); s.Alias = other[2].Trim(); s.ExtraArgs = other[3].Trim();
+                var t = i == b ? new[] { tbExe.Text, tbModel.Text, tbAlias.Text, tbExtra.Text } : perBackend[i];
+                v4[i] = new[] { t[0].Trim().Trim('"'), t[1].Trim().Trim('"'), t[2].Trim(), t[3].Trim() };
             }
-            else
-            {
-                s.ServerExe = exe; s.Model = model; s.Alias = alias; s.ExtraArgs = extra;
-                s.LlamaExe = other[0].Trim().Trim('"'); s.LlamaModel = other[1].Trim().Trim('"'); s.LlamaAlias = other[2].Trim(); s.LlamaArgs = other[3].Trim();
-            }
+            s.ServerExe = v4[0][0]; s.Model = v4[0][1]; s.Alias = v4[0][2]; s.ExtraArgs = v4[0][3];
+            s.LlamaExe = v4[1][0]; s.LlamaModel = v4[1][1]; s.LlamaAlias = v4[1][2]; s.LlamaArgs = v4[1][3];
+            s.KraterExe = v4[2][0]; s.KraterModel = v4[2][1]; s.KraterAlias = v4[2][2]; s.KraterArgs = v4[2][3];
             s.Gpu = cbGpu.SelectedIndex >= 0 && cbGpu.SelectedIndex < gpuValues.Count ? gpuValues[cbGpu.SelectedIndex] : "auto";
             s.Host = tbHost.Text.Trim();
             s.Port = (int)nuPort.Value;
@@ -4442,9 +4631,10 @@ namespace Tokenkessel
             s.VramMargin = (int)nuMargin.Value;
             s.Reasoning = ckReason.Checked;
             s.ReasoningPreserve = ckPreserve.Checked;
-            perVision[llama ? 1 : 0] = Math.Max(0, cbVision.SelectedIndex);
+            perVision[b] = Math.Max(0, cbVision.SelectedIndex);
             s.Vision = VisionModes[perVision[0]];
             s.LlamaVision = VisionModes[perVision[1]];
+            s.KraterVision = VisionModes[perVision[2]];
             string v, num = L.T(": Zahl ≥ 0 oder leer.", ": number ≥ 0 or empty."), intg = L.T(": ganze Zahl ≥ 0 oder leer.", ": integer ≥ 0 or empty.");
             if (Settings.TryNum(tbTemp.Text, false, out v)) s.Temp = v; else err = err ?? L.T("Temperatur", "Temperature") + num;
             if (Settings.TryNum(tbTopP.Text, false, out v)) s.TopP = v; else err = err ?? "top_p" + num;
@@ -4474,7 +4664,7 @@ namespace Tokenkessel
             string hip = dev != null ? dev.Index.ToString(CultureInfo.InvariantCulture) : Settings.IsAutoGpu(s.Gpu) ? null : s.Gpu;
             tbPreview.Text = (hip != null ? "HIP_VISIBLE_DEVICES=" + hip + "  " : "") + Settings.Quote(s.RunExe) + " " + s.BuildArgs();
             string merr; int mcount;
-            string mf = ModelPath.Resolve(s.RunModel, out merr, out mcount);
+            string mf = ModelPath.Resolve(s.RunModel, out merr, out mcount, s.ModelExt);
             lbModelHint.ForeColor = mf == null ? Pal.Cur.Crit : Pal.Cur.Ink2;
             lbModelHint.Text = mf == null ? "✗ " + merr
                 : "→ " + (mf.StartsWith(s.RunModel.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase) ? mf.Substring(s.RunModel.TrimEnd('\\').Length + 1) : Path.GetFileName(mf)) +
@@ -4497,12 +4687,77 @@ namespace Tokenkessel
             if (!File.Exists(s.RunExe) &&
                 MessageBox.Show(this, L.T("Das Server-Programm wurde nicht gefunden:\n", "Server program not found:\n") + s.RunExe +
                                 L.T("\n\nTrotzdem speichern?", "\n\nSave anyway?"), title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-            if (ModelPath.Resolve(s.RunModel) == null &&
-                MessageBox.Show(this, L.T("Kein GGUF-Modell gefunden in:\n", "No GGUF model found in:\n") + s.RunModel +
+            if (ModelPath.Resolve(s.RunModel, s.ModelExt) == null &&
+                MessageBox.Show(this, L.T("Kein Modell (*." + s.ModelExt + ") gefunden in:\n", "No model (*." + s.ModelExt + ") found in:\n") + s.RunModel +
                                 L.T("\n\nTrotzdem speichern?", "\n\nSave anyway?"), title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             bool win = ckWinStart.Checked;
             Close();
             ctx.ApplySettings(s, win);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Child processes of a server (Krater: basalt.exe -> python -> python -> engine process)
+    // ---------------------------------------------------------------------------------------------------------------
+    static class ProcTree
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct PROCESSENTRY32
+        {
+            public uint dwSize, cntUsage, th32ProcessID;
+            public IntPtr th32DefaultHeapID;
+            public uint th32ModuleID, cntThreads, th32ParentProcessID;
+            public int pcPriClassBase;
+            public uint dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snap, ref PROCESSENTRY32 e);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snap, ref PROCESSENTRY32 e);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
+        // Children, grandchildren, ... of a running process, parents first. Windows reuses process IDs: a process older
+        // than its supposed parent is not its child.
+        public static List<int> Descendants(int root)
+        {
+            var res = new List<int>();
+            if (root <= 0) return res;
+            var parent = new List<KeyValuePair<int, int>>(); // child, parent
+            IntPtr snap = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
+            if (snap == new IntPtr(-1)) return res;
+            try
+            {
+                var e = new PROCESSENTRY32 { dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32)) };
+                for (bool ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e))
+                    parent.Add(new KeyValuePair<int, int>((int)e.th32ProcessID, (int)e.th32ParentProcessID));
+            }
+            finally { CloseHandle(snap); }
+            var todo = new Queue<int>();
+            todo.Enqueue(root);
+            while (todo.Count > 0)
+            {
+                int p = todo.Dequeue();
+                DateTime born = StartOf(p);
+                foreach (var kv in parent)
+                    if (kv.Value == p && kv.Key != p && kv.Key != root && !res.Contains(kv.Key) && StartOf(kv.Key) >= born) { res.Add(kv.Key); todo.Enqueue(kv.Key); }
+            }
+            return res;
+        }
+
+        static DateTime StartOf(int pid) { try { using (var p = Process.GetProcessById(pid)) return p.StartTime; } catch { return DateTime.MinValue; } }
+
+        // The process called name with the largest working set, 0 = none.
+        public static int Largest(List<int> pids, string name)
+        {
+            int best = 0; long ws = -1;
+            foreach (int id in pids)
+                try
+                {
+                    using (var p = Process.GetProcessById(id))
+                        if (p.ProcessName.Equals(name, StringComparison.OrdinalIgnoreCase) && p.WorkingSet64 > ws) { ws = p.WorkingSet64; best = id; }
+                }
+                catch { }
+            return best;
         }
     }
 
