@@ -79,6 +79,7 @@ $engineCommit  = (git -C $engine log -1 --format='%h %s')
 $engineBranch  = (git -C $engine rev-parse --abbrev-ref HEAD)
 $engineDirty   = if (git -C $engine status --porcelain --untracked-files=no) { ' (+ uncommitted changes)' } else { '' }
 $projectCommit = (git -C $root log -1 --format='%h %s')
+$projectDirty  = if (git -C $root status --porcelain --untracked-files=no) { ' (+ uncommitted changes)' } else { '' }
 # HIP SDK version the exe was built with: written by build-engine.ps1 next to the exe (survives copying build-win
 # from another machine), else the SDK installed here, else the previous package's VERSION.txt.
 $hipFile = Join-Path (Split-Path $server -Parent) 'hip-sdk-version.txt'
@@ -99,7 +100,7 @@ if (-not $drv) {   # eGPU unplugged: Win32_VideoController lists only present ad
 $version = @"
 Tokenkessel for Windows - build $(Get-Date -Format 'yyyy-MM-dd HH:mm')
 engine (rdna3-qwen4-opt, branch $engineBranch): $engineCommit$engineDirty
-project:                                       $projectCommit
+project:                                       $projectCommit$projectDirty
 built with AMD HIP SDK $hip, gfx1100; tested with AMD driver $drv
 qwen4_hip_server.exe  $((Get-Item $server).LastWriteTime.ToString('yyyy-MM-dd HH:mm'))  $((Get-FileHash $server -Algorithm SHA256).Hash)
 Tokenkessel.exe       $((Get-Item $tray).LastWriteTime.ToString('yyyy-MM-dd HH:mm'))  $((Get-FileHash $tray -Algorithm SHA256).Hash)
