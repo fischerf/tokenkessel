@@ -445,8 +445,9 @@ namespace Tokenkessel
                       Vision = "gpu", LlamaVision = "gpu",
                       DefaultKraterExe, KraterExe, KraterModel, KraterAlias = "qwen4-35b-a3b", KraterArgs = DefaultKraterArgs, KraterVision = "gpu";
         // Same memory settings as Krater's own presets for a 24 GB card (without the conversation cache on disk). The first
-        // two exist only for mixture-of-experts packs (Qwen4); Krater refuses them for others (Glimmer).
-        public const string DefaultKraterArgs = "--resident-experts --ple-io ram --vram-reserve-mib 700 --prompt-cache 6 --checkpoint-pool-mib 2048 " +
+        // two exist only for mixture-of-experts packs (Qwen4); Krater refuses them for others (Glimmer). --ple-io direct reads the
+        // n-gram table from the SSD; "ram" locks 10.7 GB for it, was not faster and made Krater abort requests at 32 GB RAM.
+        public const string DefaultKraterArgs = "--resident-experts --ple-io direct --vram-reserve-mib 700 --prompt-cache 6 --checkpoint-pool-mib 2048 " +
                                                 "--conversation-cache-mib 2048 --conversation-cache-slots 2";
         public static readonly string[] Backends = { "engine", "llama", "krater" };
         // Runtime only (not saved): llama-server's image encoder was moved to the CPU because the VRAM was full (see
@@ -547,7 +548,7 @@ namespace Tokenkessel
                         case "ShowMini": s.ShowMini = Bool(v); break;
                         case "Vision": s.Vision = VisMode(v); break;
                         case "LlamaVision": s.LlamaVision = VisMode(v); break;
-                        case "KraterVision": s.KraterVision = VisMode(v); break;
+                        case "KraterVision": s.KraterVision = VisMode(v) == "off" ? "off" : "gpu"; break; // no CPU encoder, see BuildKraterArgs
                     }
                 }
             }
@@ -648,6 +649,7 @@ namespace Tokenkessel
         }
 
         // Krater ("basalt serve", a Python server that starts the engine process): KV q8_0 = its int8 cache, q4_0 = nvfp4.
+        // Images: only "dynamic" (encoder in the engine process); "cpu" needs basalt-vision.exe, without it Krater does not start.
         // The tray shows one GPU to HIP, so it is always --gpu 0. Without --lazy the model loads at once.
         string BuildKraterArgs()
         {
@@ -656,7 +658,7 @@ namespace Tokenkessel
              .Append(" --model ").Append(Quote(ModelPath.Resolve(KraterModel, "basalt") ?? KraterModel)).Append(" --alias ").Append(Quote(KraterAlias))
              .Append(" --host ").Append(Host).Append(" --port ").Append(Port).Append(" --gpu 0")
              .Append(" --max-context ").Append(Ctx).Append(" --kv ").Append(Kv == "q8_0" ? "int8" : "nvfp4")
-             .Append(" --vision ").Append(KraterVision == "gpu" ? "dynamic" : KraterVision).Append(" --fit-max-tokens");
+             .Append(" --vision ").Append(KraterVision == "off" ? "off" : "dynamic").Append(" --fit-max-tokens");
             if (!Reasoning) a.Append(" --reasoning-effort none");
             AppendOpt(a, "--temperature", Temp);
             AppendOpt(a, "--top-p", TopP);
@@ -3804,7 +3806,7 @@ namespace Tokenkessel
 
         static string KraterVisionText(Settings c)
         {
-            return c.KraterVision == "off" ? L.T("aus", "off") : c.KraterVision == "cpu" ? L.T("CPU (RAM)", "CPU (RAM)")
+            return c.KraterVision == "off" ? L.T("aus", "off")
                  : L.T("GPU (VRAM), wird nur für Bilder geladen", "GPU (VRAM), loaded only for images");
         }
 
@@ -4148,7 +4150,18 @@ namespace Tokenkessel
         readonly ComboBox cbVision;
         readonly Label lbVisionHint;
         static readonly string[] VisionModes = { "gpu", "cpu", "off" };
-        readonly int[] perVision = new int[3];
+        readonly int[] perVision = new int[3];               // index in VisionModes
+        // Krater has no CPU choice, so its list is shorter.
+        static string[] VisionItems(int backend)
+        {
+            string off = L.T("aus", "off");
+            return backend == 2 ? new[] { L.T("GPU (VRAM), nur bei Bildern", "GPU (VRAM), only for images"), off }
+                : new[] { L.T("GPU (VRAM) – CPU, wenn der VRAM voll ist", "GPU (VRAM) – CPU if the VRAM is full"), L.T("CPU (RAM) – kein VRAM", "CPU (RAM) – no VRAM"), off };
+        }
+        int VisionSelected
+        {
+            get { int i = Math.Max(0, cbVision.SelectedIndex); return i > 0 && i == cbVision.Items.Count - 1 ? 2 : i; }
+        }
         readonly Label lbErr, lbModelHint, lbGpuHint, lbExeHint, lbExtraHint;
         // Program, model, model ID and extra arguments of each backend: the text boxes show the selected backend's values,
         // the other backends' are kept here (index as in Settings.Backends: 0 = engine, 1 = llama.cpp, 2 = Krater).
@@ -4244,8 +4257,7 @@ namespace Tokenkessel
             nuMargin = Nu(0, 8192, 128); Row(Lg, L.T("VRAM-Reserve (MiB)", "VRAM margin (MiB)"), nuMargin, null, null);
             ckReason = Ck(L.T("Denken (Reasoning) standardmäßig an", "Thinking (reasoning) on by default")); RowCk(Lg, ckReason);
             ckPreserve = Ck(L.T("Reasoning früherer Turns behalten (bessere KV-Wiederverwendung)", "Keep reasoning of earlier turns (better KV cache reuse)")); RowCk(Lg, ckPreserve);
-            cbVision = Cb(new[] { L.T("GPU (VRAM) – CPU, wenn der VRAM voll ist", "GPU (VRAM) – CPU if the VRAM is full"),
-                                  L.T("CPU (RAM) – kein VRAM", "CPU (RAM) – no VRAM"), L.T("aus", "off") }, false);
+            cbVision = Cb(VisionItems(0), false);
             cbVision.Width = Ui.D(330);
             lbVisionHint = Row(Lg, L.T("Bildeingabe (Vision)", "Image input (vision)"), cbVision, null, "–");
             lbVisionHint.MaximumSize = new Size(Ui.D(330), 0);
@@ -4532,11 +4544,13 @@ namespace Tokenkessel
             if (shownBackend >= 0 && shownBackend != b)
             {
                 perBackend[shownBackend] = new[] { tbExe.Text, tbModel.Text, tbAlias.Text, tbExtra.Text };
-                perVision[shownBackend] = Math.Max(0, cbVision.SelectedIndex);
+                perVision[shownBackend] = VisionSelected;
             }
             shownBackend = b;
             tbExe.Text = perBackend[b][0]; tbModel.Text = perBackend[b][1]; tbAlias.Text = perBackend[b][2]; tbExtra.Text = perBackend[b][3];
-            cbVision.SelectedIndex = perVision[b];
+            cbVision.Items.Clear();
+            cbVision.Items.AddRange(VisionItems(b));
+            cbVision.SelectedIndex = perVision[b] == 2 ? cbVision.Items.Count - 1 : b == 2 ? 0 : perVision[b];
             switching = false;
             bool llama = b == 1, krater = b == 2;
             lbVisionHint.Text = krater
@@ -4631,7 +4645,7 @@ namespace Tokenkessel
             s.VramMargin = (int)nuMargin.Value;
             s.Reasoning = ckReason.Checked;
             s.ReasoningPreserve = ckPreserve.Checked;
-            perVision[b] = Math.Max(0, cbVision.SelectedIndex);
+            perVision[b] = VisionSelected;
             s.Vision = VisionModes[perVision[0]];
             s.LlamaVision = VisionModes[perVision[1]];
             s.KraterVision = VisionModes[perVision[2]];
